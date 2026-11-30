@@ -48,22 +48,40 @@ def check_for_updates(current_version: str, timeout: float = 5.0) -> Optional[Di
         if latest_tuple <= current_tuple:
             return None
 
-        # Locate TantraFarmer.exe asset
+        # Prioritize TantraFarmer-Setup.exe (installer) if available,
+        # because the app is packaged as onedir collection (contains _internal/, dlls, etc.)
+        # Running the installer seamlessly updates all files and dependencies.
         download_url = None
         asset_size = 0
+        asset_name = ""
+        
+        # 1st priority: TantraFarmer-Setup.exe (Installer that cleanly updates entire onedir suite)
         for asset in data.get("assets", []):
             name = asset.get("name", "")
-            if name.lower() == "tantrafarmer.exe":
+            if "setup" in name.lower() and name.lower().endswith(".exe"):
                 download_url = asset.get("browser_download_url")
                 asset_size = asset.get("size", 0)
+                asset_name = name
                 break
 
-        # Fallback if TantraFarmer.exe directly not found (e.g. only zip present)
+        # 2nd priority: TantraFarmer.exe directly
         if not download_url:
             for asset in data.get("assets", []):
-                if asset.get("name", "").lower().endswith(".exe"):
+                name = asset.get("name", "")
+                if name.lower() == "tantrafarmer.exe":
                     download_url = asset.get("browser_download_url")
                     asset_size = asset.get("size", 0)
+                    asset_name = name
+                    break
+
+        # 3rd priority: Any other .exe asset
+        if not download_url:
+            for asset in data.get("assets", []):
+                name = asset.get("name", "")
+                if name.lower().endswith(".exe"):
+                    download_url = asset.get("browser_download_url")
+                    asset_size = asset.get("size", 0)
+                    asset_name = name
                     break
 
         if not download_url:
@@ -75,6 +93,7 @@ def check_for_updates(current_version: str, timeout: float = 5.0) -> Optional[Di
             "release_name": data.get("name", latest_tag),
             "release_notes": data.get("body", ""),
             "download_url": download_url,
+            "asset_name": asset_name,
             "asset_size": asset_size,
             "html_url": data.get("html_url", "")
         }
@@ -90,10 +109,14 @@ def download_update(
     cancel_flag: Optional[Callable[[], bool]] = None
 ) -> Path:
     """
-    Downloads the new executable into target_dir/TantraFarmer_update.exe.
+    Downloads the new update file into target_dir.
+    Detects if downloading an installer (Setup.exe) or standalone exe.
     Calls progress_callback(downloaded_bytes, total_bytes) periodically.
     """
-    target_file = target_dir / "TantraFarmer_update.exe"
+    is_setup = "setup" in download_url.lower()
+    target_filename = "TantraFarmer-Setup_update.exe" if is_setup else "TantraFarmer_update.exe"
+    target_file = target_dir / target_filename
+
     if target_file.exists():
         try:
             target_file.unlink()
@@ -133,26 +156,53 @@ def download_update(
 
 def apply_update_and_restart(update_file: Path) -> None:
     """
-    Replaces the current executable with the new one and restarts the application.
-    Uses a temporary Windows batch file to handle process release and replacement
-    with full absolute paths to ensure reliability across all working directories.
+    Replaces the current application with the new version and restarts cleanly.
+    - If update_file is an Inno Setup installer (TantraFarmer-Setup_update.exe),
+      it executes the installer silently with /SILENT /CLOSEAPPLICATIONS,
+      allowing Inno Setup to seamlessly overwrite all files/modules and relaunch.
+    - If update_file is a standalone TantraFarmer.exe, it swaps the executable.
     """
     if getattr(sys, "frozen", False):
         target_exe = Path(sys.executable).resolve()
     else:
         # Running in dev mode (python gui.py)
         target_exe = (update_file.parent / "TantraFarmer.exe").resolve()
-        if not target_exe.exists():
-            print(f"[Updater] Dev mode: update downloaded at {update_file}")
-            return
 
     update_abs = update_file.resolve()
     target_abs = target_exe.resolve()
     bat_file = update_file.parent / "updater.bat"
-    
-    # Uses 'ping 127.0.0.1 -n 2 > nul' instead of 'timeout'
-    # because 'timeout' crashes when executed from background/detached processes without a console window.
-    bat_content = f"""@echo off
+    is_installer = "setup" in update_file.name.lower()
+
+    if is_installer:
+        # Inno Setup silent install and restart
+        bat_content = f"""@echo off
+setlocal
+echo Menyiapkan instalasi pembaruan Tantra Farmer Macro...
+ping 127.0.0.1 -n 2 > nul
+
+:: Tutup proses makro lama agar file tidak terkunci
+taskkill /f /im "{target_abs.name}" > nul 2>&1
+ping 127.0.0.1 -n 2 > nul
+
+:: Jalankan Inno Setup Installer secara silent
+echo Memasang pembaruan versi terbaru...
+"{str(update_abs)}" /SILENT /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /DIR="{str(target_abs.parent)}"
+
+:: Jika installer selesai, pastikan aplikasi terbuka
+ping 127.0.0.1 -n 3 > nul
+tasklist /fi "imagename eq {target_abs.name}" 2>nul | find /i "{target_abs.name}" >nul
+if %errorlevel% neq 0 (
+    if exist "{str(target_abs)}" start "" "{str(target_abs)}"
+)
+
+:: Hapus installer sementara dan file batch ini
+del /f /q "{str(update_abs)}" > nul 2>&1
+del "%~f0"
+exit
+"""
+    else:
+        # Standalone binary swap
+        bat_content = f"""@echo off
 setlocal
 echo Menyiapkan pembaruan Tantra Farmer Macro...
 ping 127.0.0.1 -n 2 > nul
@@ -182,6 +232,7 @@ ping 127.0.0.1 -n 4 > nul
 del "%~f0"
 exit
 """
+
     try:
         with open(bat_file, "w", encoding="ascii") as f:
             f.write(bat_content)
