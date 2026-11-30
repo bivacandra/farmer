@@ -174,7 +174,7 @@ def apply_update_and_restart(update_file: Path) -> None:
     is_installer = "setup" in update_file.name.lower()
 
     if is_installer:
-        # Inno Setup silent install and restart
+        # Inno Setup silent install and restart with double backup protection for config.json
         bat_content = f"""@echo off
 setlocal
 echo Menyiapkan instalasi pembaruan Tantra Farmer Macro...
@@ -184,9 +184,20 @@ ping 127.0.0.1 -n 2 > nul
 taskkill /f /im "{target_abs.name}" > nul 2>&1
 ping 127.0.0.1 -n 2 > nul
 
+:: Cadangkan file config.json milik user sebagai proteksi ekstra
+if exist "{str(target_abs.parent)}\\config.json" (
+    copy /y "{str(target_abs.parent)}\\config.json" "{str(target_abs.parent)}\\config.json.bak" > nul 2>&1
+)
+
 :: Jalankan Inno Setup Installer secara silent
 echo Memasang pembaruan versi terbaru...
 "{str(update_abs)}" /SILENT /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /DIR="{str(target_abs.parent)}"
+
+:: Pulihkan config.json milik user jika installer sempat meresetnya
+if exist "{str(target_abs.parent)}\\config.json.bak" (
+    copy /y "{str(target_abs.parent)}\\config.json.bak" "{str(target_abs.parent)}\\config.json" > nul 2>&1
+    del /f /q "{str(target_abs.parent)}\\config.json.bak" > nul 2>&1
+)
 
 :: Jika installer selesai, pastikan aplikasi terbuka
 ping 127.0.0.1 -n 3 > nul

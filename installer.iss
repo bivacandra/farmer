@@ -29,7 +29,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "dist\TantraFarmer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Copy all binaries, libraries, and subdirectories EXCEPT user-specific data files
+Source: "dist\TantraFarmer\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "config.json"
+
+; Install config.json ONLY if it does not already exist on user PC (preserves custom user calibration & hotkeys)
+Source: "config.json"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall
 
 [Icons]
 Name: "{autoprograms}\Tantra Farmer Macro"; Filename: "{app}\TantraFarmer.exe"
