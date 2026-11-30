@@ -4,6 +4,7 @@ Allows selecting bounding boxes for Inventory (48 slots), Storage (128 slots),
 and Merchant drop areas with live visual grid alignment.
 """
 
+import sys
 import tkinter as tk
 from tkinter import ttk, messagebox
 from PIL import Image, ImageTk
@@ -14,6 +15,7 @@ class AreaSelectorWindow(tk.Toplevel):
         super().__init__(parent)
         self.title(f"Kalibrasi Area: {title_text}")
         self.configure(bg="#18191c")
+        self._enable_dark_title_bar()
 
         self.cols = cols
         self.rows = rows
@@ -41,6 +43,42 @@ class AreaSelectorWindow(tk.Toplevel):
         self.selected_rect = None  # (x1, y1, x2, y2) in original image coordinates
 
         self._build_ui(title_text)
+
+    def _enable_dark_title_bar(self):
+        """Forces Windows 10/11 DWM (Desktop Window Manager) to render the window title bar in dark mode."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            self.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+            if not hwnd:
+                hwnd = self.winfo_id()
+
+            DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+            DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19
+            DWMWA_CAPTION_COLOR = 35
+            DWMWA_TEXT_COLOR = 36
+
+            value = ctypes.c_int(1)
+            res = ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(value), ctypes.sizeof(value)
+            )
+            if res != 0:
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ctypes.byref(value), ctypes.sizeof(value)
+                )
+
+            caption_color = ctypes.c_int(0x00141211)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(caption_color), ctypes.sizeof(caption_color)
+            )
+            text_color = ctypes.c_int(0x00E6E2E1)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                hwnd, DWMWA_TEXT_COLOR, ctypes.byref(text_color), ctypes.sizeof(text_color)
+            )
+        except Exception:
+            pass
 
     def _build_ui(self, title_text: str):
         # Header banner
@@ -72,7 +110,7 @@ class AreaSelectorWindow(tk.Toplevel):
 
         self.btn_save = tk.Button(
             footer,
-            text="✔ Simpan Area",
+            text="✔ Simpan",
             font=("Segoe UI", 10, "bold"),
             bg="#238636",
             fg="#ffffff",

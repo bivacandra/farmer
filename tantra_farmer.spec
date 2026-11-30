@@ -18,7 +18,13 @@ added_files = [
     ('ROADMAP.md', '.'),
 ]
 
+try:
+    added_files += collect_data_files('customtkinter')
+except Exception:
+    pass
+
 hidden_imports = [
+    'customtkinter',
     'cv2',
     'numpy',
     'PIL',
