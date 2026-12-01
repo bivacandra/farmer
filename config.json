@@ -57,7 +57,8 @@
     "blacklist_enabled": true
   },
   "storage_withdraw": {
-    "blacklist_enabled": true
+    "blacklist_enabled": true,
+    "disabled_items": []
   },
   "storage_popup": {
     "click_x": 85,
@@ -92,7 +93,7 @@
     "max_align_retries": 18,
     "dialog_wait_sec": 1.2,
     "post_walk_settle_sec": 0.5,
-    "low_spec_mode": false,
+    "low_spec_mode": true,
     "align_settle_delay": 0.2,
     "post_zoom_settle_sec": 1.0,
     "align_max_search_steps": 30,
@@ -101,27 +102,28 @@
   "auto_skill": {
     "enabled": true,
     "sync_with_auto_hunt": true,
-    "mode": "smart_combo",
+    "mode": "timer_interval",
     "combo_check_interval_sec": 0.5,
     "quickslot_bar": {
-      "x": 376,
-      "y": 462,
-      "w": 385,
-      "h": 73,
-      "cols": 10,
-      "rows": 2
+      "x": 556,
+      "y": 179,
+      "w": 52,
+      "h": 271,
+      "cols": 2,
+      "rows": 10,
+      "orientation": "vertical"
     },
     "combo_list": [
       {
         "id": "skill_1795696960015",
         "enabled": true,
         "name": "Skill 1",
-        "slot_str": "Atas: Slot 3 (3)",
+        "slot_str": "Kanan: Slot 3 (3)",
         "slot_index": 3,
         "hotkey": "3",
         "cast_delay_sec": 0.3,
         "slot_box": null,
-        "template_path": "assets/skills/skill_skill_1795696960015_1795703949.png",
+        "template_path": "assets/skills/skill_skill_1795696960015_1796096302.png",
         "similarity_threshold": 0.75,
         "brightness_ratio_threshold": 0.7
       },
@@ -129,12 +131,12 @@
         "id": "skill_1795696979174",
         "enabled": true,
         "name": "Skill 2",
-        "slot_str": "Atas: Slot 4 (4)",
+        "slot_str": "Kanan: Slot 4 (4)",
         "slot_index": 4,
         "hotkey": "4",
         "cast_delay_sec": 0.3,
         "slot_box": null,
-        "template_path": "assets/skills/skill_skill_1795696979174_1795703952.png",
+        "template_path": "assets/skills/skill_skill_1795696979174_1796096297.png",
         "similarity_threshold": 0.75,
         "brightness_ratio_threshold": 0.7
       }
@@ -180,7 +182,7 @@
           "id": "buff_1795705918102",
           "enabled": true,
           "name": "Buff 1",
-          "slot_str": "Bawah: Slot F1",
+          "slot_str": "Kiri: Slot F1",
           "slot_index": 1,
           "hotkey": "f1",
           "recast_cooldown_sec": 5.0,
@@ -231,7 +233,7 @@
         "interval": 10.0
       },
       "e": {
-        "enabled": true,
+        "enabled": false,
         "interval": 10.0
       },
       "r": {

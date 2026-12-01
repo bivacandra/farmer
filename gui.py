@@ -18,7 +18,11 @@ from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, Callable
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
+import customtkinter as ctk
 from PIL import Image, ImageTk, ImageDraw
+
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
 
 from config import Config, APP_VERSION
 from updater import check_for_updates, download_update, apply_update_and_restart
@@ -31,7 +35,7 @@ from farmer_bot import FarmerBot
 from area_selector import AreaSelectorWindow
 from auth import verify_password, hash_password
 from pot_controller import PotController, DEFAULT_POT_CONFIG
-from skill_controller import SkillController, DEFAULT_SKILL_CONFIG
+from skill_controller import SkillController, DEFAULT_SKILL_CONFIG, trim_slot_border, parse_slot_info
 
 try:
     import keyboard
@@ -102,9 +106,9 @@ class ModernProgressBar(tk.Canvas):
     Modern anti-aliased HUD Progress Bar with rounded pill ends,
     glowing fill, dark track, and centered bold text overlay.
     """
-    def __init__(self, parent, width=280, height=22, bg="#18191c",
-                 track_color="#0d1117", fill_color="#2ea043",
-                 border_color="#30363d", text_color="#ffffff", **kwargs):
+    def __init__(self, parent, width=280, height=22, bg="#0B0E14",
+                 track_color="#0B0E14", fill_color="#2ea043",
+                 border_color="#1F2937", text_color="#ffffff", **kwargs):
         super().__init__(parent, width=width, height=height, bg=bg, highlightthickness=0, bd=0, **kwargs)
         self.bar_width = width
         self.bar_height = height
@@ -192,8 +196,8 @@ class ModernSwitch(tk.Canvas):
     Features 3x supersampled anti-aliased pill track, smooth gliding animation (100ms),
     and zero pixel noise.
     """
-    def __init__(self, parent, variable=None, command=None, bg="#222428",
-                 on_color="#238636", off_color="#30363d", knob_color="#ffffff", **kwargs):
+    def __init__(self, parent, variable=None, command=None, bg="#131822",
+                 on_color="#238636", off_color="#1F2937", knob_color="#ffffff", **kwargs):
         super().__init__(parent, width=44, height=22, bg=bg, highlightthickness=0, bd=0, **kwargs)
         self.variable = variable
         self.command = command
@@ -300,7 +304,7 @@ class ModernButton(tk.Canvas):
     active pressed state, and crisp centered bold text.
     Drop-in compatible with tk.Button (supports config(state=...), config(text=...), cget).
     """
-    def __init__(self, parent, text="", command=None, bg="#222428",
+    def __init__(self, parent, text="", command=None, bg="#131822",
                  btn_bg="#238636", hover_bg="#2ea043", active_bg="#1f6feb",
                  fg="#ffffff", font=("Segoe UI", 9, "bold"),
                  corner_radius=6, height=32, width=None, padx=12, **kwargs):
@@ -347,7 +351,7 @@ class ModernButton(tk.Canvas):
         self._img_normal = get_rounded_rect_image(w, h, r, self.normal_bg, self.parent_bg)
         self._img_hover = get_rounded_rect_image(w, h, r, self.hover_bg, self.parent_bg)
         self._img_active = get_rounded_rect_image(w, h, r, self.active_bg, self.parent_bg)
-        self._img_disabled = get_rounded_rect_image(w, h, r, "#21262d", self.parent_bg, border_color="#30363d")
+        self._img_disabled = get_rounded_rect_image(w, h, r, "#1A2230", self.parent_bg, border_color="#1F2937")
 
     def _on_resize(self, event):
         if event.width > 20 and event.height > 10:
@@ -427,11 +431,10 @@ class ModernButton(tk.Canvas):
         return super().cget(key)
 
 
-class FarmerGUI(tk.Tk):
+class FarmerGUI(ctk.CTk):
     def __init__(self):
-        super().__init__()
+        super().__init__(fg_color="#0B0E14")
         self.config = Config("config.json")
-        self.configure(bg="#111214")
         self.worker_thread = None
         self.current_running_task_name = ""
         self._pulse_timer = None
@@ -440,9 +443,9 @@ class FarmerGUI(tk.Tk):
 
         # Start in compact login mode
         self.title(f"🔐 Keamanan Akses - Tantra Farmer {APP_VERSION}")
-        self.geometry("450x330")
+        self.geometry("440x320")
         self.resizable(False, False)
-        self._center_window(450, 330)
+        self._center_window(440, 320)
         self._enable_dark_title_bar()
 
         # Build Login UI
@@ -475,12 +478,12 @@ class FarmerGUI(tk.Tk):
                     hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, ctypes.byref(value), ctypes.sizeof(value)
                 )
 
-            # Windows 11 build 22000+: set matching background #111214 (COLORREF 0x00BBGGRR) and text color
-            caption_color = ctypes.c_int(0x00141211)
+            # Windows 11 build 22000+: set matching Obsidian background #0B0E14 (COLORREF 0x00BBGGRR) and text color
+            caption_color = ctypes.c_int(0x00140E0B)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, DWMWA_CAPTION_COLOR, ctypes.byref(caption_color), ctypes.sizeof(caption_color)
             )
-            text_color = ctypes.c_int(0x00E6E2E1)
+            text_color = ctypes.c_int(0x00F6F4F3)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
                 hwnd, DWMWA_TEXT_COLOR, ctypes.byref(text_color), ctypes.sizeof(text_color)
             )
@@ -493,16 +496,22 @@ class FarmerGUI(tk.Tk):
         Levels: 'success', 'info', 'warning', 'error'.
         """
         colors = {
-            "success": ("#238636", "✓", "#3fb950"),
-            "info": ("#1f6feb", "ℹ", "#58a6ff"),
-            "warning": ("#d29922", "⚠️", "#e3b341"),
-            "error": ("#da3633", "✕", "#f85149")
+            "success": ("#10B981", "✓", "#10B981"),
+            "info": ("#3B82F6", "ℹ", "#3B82F6"),
+            "warning": ("#F59E0B", "⚠️", "#F59E0B"),
+            "error": ("#EF4444", "✕", "#EF4444")
         }
-        border_col, icon, text_col = colors.get(level, ("#1f6feb", "ℹ", "#58a6ff"))
+        border_col, icon, text_col = colors.get(level, ("#3B82F6", "ℹ", "#3B82F6"))
 
-        toast = tk.Frame(self, bg="#1e1f22", padx=16, pady=8, highlightbackground=border_col, highlightthickness=1)
-        tk.Label(toast, text=icon, font=("Segoe UI", 10, "bold"), bg="#1e1f22", fg=text_col).pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(toast, text=message, font=("Segoe UI", 9, "bold"), bg="#1e1f22", fg="#ffffff").pack(side=tk.LEFT)
+        toast = ctk.CTkFrame(
+            self,
+            fg_color="#131822",
+            corner_radius=8,
+            border_width=1,
+            border_color=border_col
+        )
+        ctk.CTkLabel(toast, text=icon, font=("Segoe UI", 12, "bold"), text_color=text_col).pack(side=tk.LEFT, padx=(12, 6), pady=6)
+        ctk.CTkLabel(toast, text=message, font=("Segoe UI", 11, "bold"), text_color="#F3F4F6").pack(side=tk.LEFT, padx=(0, 12), pady=6)
 
         toast.place(relx=0.5, rely=0.92, anchor=tk.CENTER)
         toast.lift()
@@ -543,132 +552,138 @@ class FarmerGUI(tk.Tk):
         self.geometry(f"{width}x{height}+{x}+{y}")
 
     def _build_login_screen(self):
-        self.configure(bg="#111214")
-        self.frame_login = tk.Frame(self, bg="#111214", padx=22, pady=18)
-        self.frame_login.pack(fill=tk.BOTH, expand=True)
+        self.configure(fg_color="#0B0E14")
+        self.frame_login = ctk.CTkFrame(self, fg_color="#0B0E14", corner_radius=0)
+        self.frame_login.pack(fill=tk.BOTH, expand=True, padx=20, pady=18)
 
-        card = tk.Frame(self.frame_login, bg="#1e1f22", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=22, pady=18)
+        card = ctk.CTkFrame(
+            self.frame_login,
+            fg_color="#131822",
+            corner_radius=12,
+            border_width=1,
+            border_color="#1F2937"
+        )
         card.pack(fill=tk.BOTH, expand=True)
 
-        tk.Label(
-            card,
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(fill=tk.BOTH, expand=True, padx=22, pady=18)
+
+        ctk.CTkLabel(
+            inner,
             text="🔒 TANTRA FARMER MACRO",
-            font=("Segoe UI", 13, "bold"),
-            bg="#1e1f22",
-            fg="#58a6ff"
+            font=("Segoe UI", 16, "bold"),
+            text_color="#F3F4F6"
         ).pack(anchor=tk.CENTER, pady=(0, 2))
 
-        tk.Label(
-            card,
+        ctk.CTkLabel(
+            inner,
             text="Sistem Otomasi & Manajemen Inventaris",
-            font=("Segoe UI", 8),
-            bg="#1e1f22",
-            fg="#8b949e"
+            font=("Segoe UI", 11),
+            text_color="#9CA3AF"
         ).pack(anchor=tk.CENTER, pady=(0, 14))
 
-        tk.Label(
-            card,
-            text="Aplikasi ini diproteksi. Masukkan password akses:",
-            font=("Segoe UI", 9),
-            bg="#1e1f22",
-            fg="#c9d1d9"
+        ctk.CTkLabel(
+            inner,
+            text="Masukkan password akses untuk melanjutkan:",
+            font=("Segoe UI", 11),
+            text_color="#D1D5DB"
         ).pack(anchor=tk.W, pady=(0, 6))
 
-        frame_input = tk.Frame(card, bg="#1e1f22")
+        frame_input = ctk.CTkFrame(inner, fg_color="transparent")
         frame_input.pack(fill=tk.X, pady=(0, 6))
 
         self.var_login_pwd = tk.StringVar()
         self.show_login_pwd = False
 
-        self.entry_login_pwd = tk.Entry(
+        self.entry_login_pwd = ctk.CTkEntry(
             frame_input,
             textvariable=self.var_login_pwd,
             show="●",
-            font=("Segoe UI", 11),
-            bg="#0d1117",
-            fg="#f0f6fc",
-            insertbackground="#58a6ff",
-            relief="solid",
-            bd=1
+            font=("Segoe UI", 13),
+            fg_color="#0B0E14",
+            border_color="#1F2937",
+            border_width=1,
+            text_color="#F3F4F6",
+            corner_radius=8,
+            height=36
         )
-        self.entry_login_pwd.pack(side=tk.LEFT, fill=tk.X, expand=True, ipady=4, padx=(0, 6))
+        self.entry_login_pwd.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
         self.entry_login_pwd.bind("<Return>", lambda e: self._attempt_login())
 
-        self.btn_eye = tk.Button(
+        self.btn_eye = ctk.CTkButton(
             frame_input,
             text="👁",
-            font=("Segoe UI", 10),
-            bg="#2b2d31",
-            fg="#c9d1d9",
-            activebackground="#35373c",
-            activeforeground="#ffffff",
-            relief="flat",
-            width=3,
+            font=("Segoe UI", 13),
+            fg_color="#1A2230",
+            hover_color="#242F42",
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#D1D5DB",
+            corner_radius=8,
+            width=40,
+            height=36,
             command=self._toggle_show_pwd
         )
-        self.btn_eye.pack(side=tk.RIGHT, ipady=3)
+        self.btn_eye.pack(side=tk.RIGHT)
 
-        self.lbl_login_status = tk.Label(
-            card,
+        self.lbl_login_status = ctk.CTkLabel(
+            inner,
             text="",
-            font=("Segoe UI", 9, "bold"),
-            bg="#1e1f22",
-            fg="#f85149"
+            font=("Segoe UI", 11, "bold"),
+            text_color="#EF4444"
         )
         self.lbl_login_status.pack(anchor=tk.CENTER, pady=(2, 10))
 
-        frame_btns = tk.Frame(card, bg="#1e1f22")
+        frame_btns = ctk.CTkFrame(inner, fg_color="transparent")
         frame_btns.pack(fill=tk.X, pady=(4, 0))
 
-        btn_exit = ModernButton(
+        ctk.CTkButton(
             frame_btns,
-            text="🚪 Keluar",
-            bg="#1e1f22",
-            btn_bg="#2b2d31",
-            hover_bg="#35373c",
-            active_bg="#404249",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=34,
-            width=95,
+            text="Keluar",
+            font=("Segoe UI", 12, "bold"),
+            fg_color="#1A2230",
+            hover_color="#242F42",
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#9CA3AF",
+            corner_radius=8,
+            height=36,
+            width=96,
             command=self.destroy
-        )
-        btn_exit.pack(side=tk.LEFT)
+        ).pack(side=tk.LEFT)
 
-        btn_enter = ModernButton(
+        ctk.CTkButton(
             frame_btns,
-            text="🔓 Masuk",
-            bg="#1e1f22",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            active_bg="#3fb950",
-            fg="#ffffff",
-            corner_radius=6,
-            height=34,
-            width=110,
+            text="Masuk",
+            font=("Segoe UI", 12, "bold"),
+            fg_color="#10B981",
+            hover_color="#059669",
+            text_color="#FFFFFF",
+            corner_radius=8,
+            height=36,
+            width=120,
             command=self._attempt_login
-        )
-        btn_enter.pack(side=tk.RIGHT)
+        ).pack(side=tk.RIGHT)
 
-        self.entry_login_pwd.focus_set()
+        self.after(50, lambda: self.entry_login_pwd.focus_set())
 
     def _toggle_show_pwd(self):
         self.show_login_pwd = not self.show_login_pwd
         if self.show_login_pwd:
-            self.entry_login_pwd.config(show="")
-            self.btn_eye.config(text="🙈")
+            self.entry_login_pwd.configure(show="")
+            self.btn_eye.configure(text="🙈")
         else:
-            self.entry_login_pwd.config(show="●")
-            self.btn_eye.config(text="👁")
+            self.entry_login_pwd.configure(show="●")
+            self.btn_eye.configure(text="👁")
 
     def _attempt_login(self):
         entered = self.var_login_pwd.get()
         stored_hash = self.config.get("security", "password_hash", None)
         if verify_password(entered, stored_hash):
-            self.lbl_login_status.config(text="✓ Akses Diterima!", fg="#3fb950")
+            self.lbl_login_status.configure(text="✓ Akses Diterima!", text_color="#10B981")
             self.after(150, self._unlock_app)
         else:
-            self.lbl_login_status.config(text="❌ Password salah! Akses ditolak.", fg="#f85149")
+            self.lbl_login_status.configure(text="❌ Password salah! Akses ditolak.", text_color="#EF4444")
             self.entry_login_pwd.delete(0, tk.END)
             self.entry_login_pwd.focus_set()
 
@@ -689,8 +704,8 @@ class FarmerGUI(tk.Tk):
             self.minsize(460, 480)
             self.geometry(f"{default_w}x{default_h}")
         else:
-            default_w = min(960, max(880, sw - 40))
-            default_h = min(780, max(620, sh - 80))
+            default_w = min(940, max(880, sw - 40))
+            default_h = min(780, max(640, sh - 80))
             self.minsize(460, 480)
             self.geometry(f"{default_w}x{default_h}")
             self._center_window(default_w, default_h)
@@ -720,6 +735,9 @@ class FarmerGUI(tk.Tk):
         self._build_header()
         self._build_sidebar_and_content()
         self._build_footer()
+
+        # Apply initial compact/normal state consistently
+        self._apply_compact_mode(self.is_compact_mode, log_switch=False)
 
         # Setup hotkeys
         self._setup_hotkeys()
@@ -767,71 +785,69 @@ class FarmerGUI(tk.Tk):
             self.append_log("Jendela game belum terdeteksi otomatis. Silakan buka game atau pilih jendela di tombol 'Cek Jendela Game'.")
 
     def _setup_styles(self):
-        self.configure(bg="#18191c")
+        self.configure(fg_color="#0B0E14")
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
         except Exception:
             pass
 
-        bg_main = "#18191c"
-        bg_card = "#222428"
-        fg_white = "#e1e2e6"
-        accent_blue = "#2a75d3"
-        accent_green = "#238636"
-        accent_red = "#da3633"
+        bg_main = "#0B0E14"
+        bg_card = "#131822"
+        fg_white = "#F3F4F6"
+        accent_blue = "#3B82F6"
 
         style.configure("TNotebook", background=bg_main, borderwidth=0)
-        style.configure("TNotebook.Tab", background="#2b2d31", foreground=fg_white, padding=[12, 6], font=("Segoe UI", 10, "bold"))
+        style.configure("TNotebook.Tab", background="#1A2230", foreground=fg_white, padding=[12, 6], font=("Segoe UI", 10, "bold"))
         style.map("TNotebook.Tab", background=[("selected", accent_blue)], foreground=[("selected", "#ffffff")])
 
         style.configure("Card.TFrame", background=bg_card, relief="flat")
         style.configure("TLabel", background=bg_card, foreground=fg_white, font=("Segoe UI", 10))
-        style.configure("Title.TLabel", background=bg_card, foreground="#58a6ff", font=("Segoe UI", 12, "bold"))
+        style.configure("Title.TLabel", background=bg_card, foreground="#3B82F6", font=("Segoe UI", 12, "bold"))
 
         # Dark Scrollbar Styling
         style.configure(
             "Vertical.TScrollbar",
-            background="#30363d",
-            troughcolor="#18191c",
-            bordercolor="#18191c",
-            arrowcolor="#8b949e",
+            background="#1F2937",
+            troughcolor="#0B0E14",
+            bordercolor="#0B0E14",
+            arrowcolor="#9CA3AF",
             relief="flat",
             borderwidth=0
         )
         style.map(
             "Vertical.TScrollbar",
-            background=[("active", "#484f58"), ("pressed", "#58a6ff")]
+            background=[("active", "#374151"), ("pressed", "#3B82F6")]
         )
 
         # Dark Combobox Styling
         style.configure(
             "TCombobox",
-            background="#21262d",
-            fieldbackground="#0d1117",
-            foreground="#ffffff",
-            darkcolor="#30363d",
-            lightcolor="#30363d",
-            bordercolor="#30363d",
-            arrowcolor="#8b949e",
-            selectbackground="#1f6feb",
+            background="#1A2230",
+            fieldbackground="#0B0E14",
+            foreground="#F3F4F6",
+            darkcolor="#1F2937",
+            lightcolor="#1F2937",
+            bordercolor="#1F2937",
+            arrowcolor="#9CA3AF",
+            selectbackground="#3B82F6",
             selectforeground="#ffffff",
             relief="flat"
         )
         style.map(
             "TCombobox",
-            fieldbackground=[("readonly", "#0d1117")],
-            foreground=[("readonly", "#ffffff")],
-            background=[("active", "#30363d"), ("pressed", "#1f6feb")],
+            fieldbackground=[("readonly", "#0B0E14")],
+            foreground=[("readonly", "#F3F4F6")],
+            background=[("active", "#242F42"), ("pressed", "#3B82F6")],
             arrowcolor=[("active", "#ffffff")]
         )
-        self.option_add("*TCombobox*Listbox.background", "#161b22")
-        self.option_add("*TCombobox*Listbox.foreground", "#ffffff")
-        self.option_add("*TCombobox*Listbox.selectBackground", "#1f6feb")
+        self.option_add("*TCombobox*Listbox.background", "#131822")
+        self.option_add("*TCombobox*Listbox.foreground", "#F3F4F6")
+        self.option_add("*TCombobox*Listbox.selectBackground", "#3B82F6")
         self.option_add("*TCombobox*Listbox.selectForeground", "#ffffff")
         self.option_add("*TCombobox*Listbox.font", ("Segoe UI", 9))
 
-    def _create_scrollable_container(self, parent, bg="#222428"):
+    def _create_scrollable_container(self, parent, bg="#131822"):
         """
         Creates a vertical scrollable container inside parent with mousewheel support.
         Returns (outer_container, scrollable_content_frame).
@@ -877,67 +893,225 @@ class FarmerGUI(tk.Tk):
 
         return outer, inner
 
-    def _build_header(self):
-        header_frame = tk.Frame(self, bg="#16171a", height=50, padx=14, pady=8)
-        header_frame.pack(fill=tk.X)
-        self.header_frame = header_frame
+    def _make_scroll_page(self, parent_tab):
+        """Creates a Dashboard-matching Obsidian Dark scrollable container."""
+        scroll = ctk.CTkScrollableFrame(
+            parent_tab,
+            fg_color="#0B0E14",
+            scrollbar_fg_color="#0B0E14",
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151",
+            corner_radius=0
+        )
+        scroll.pack(fill=tk.BOTH, expand=True)
+        container = ctk.CTkFrame(scroll, fg_color="transparent", corner_radius=0)
+        container.pack(fill=tk.BOTH, expand=True, padx=10, pady=8)
+        return scroll, container
 
-        init_title = "⚡ Tantra Farmer" if self.is_compact_mode else "⚡ Tantra Auto-Farmer & Inventory Manager"
-        self.title_lbl = tk.Label(
-            header_frame,
-            text=init_title,
-            font=("Segoe UI", 12 if self.is_compact_mode else 13, "bold"),
-            fg="#58a6ff",
-            bg="#16171a"
+    def _make_obsidian_card(self, parent, title: str = "", title_color: str = "#F3F4F6",
+                            padx: int = 12, pady: int = 10, fill=tk.X, expand: bool = False,
+                            bottom_pad: int = 8):
+        """Creates a Dashboard-style rounded card with 1px subtle Obsidian border."""
+        card = ctk.CTkFrame(
+            parent,
+            fg_color="#131822",
+            corner_radius=10,
+            border_width=1,
+            border_color="#1F2937"
+        )
+        card.pack(fill=fill, expand=expand, pady=(0, bottom_pad))
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(fill=tk.BOTH, expand=True, padx=padx, pady=pady)
+        lbl_title = None
+        if title:
+            lbl_title = ctk.CTkLabel(
+                inner,
+                text=title,
+                font=("Segoe UI", 11, "bold"),
+                text_color=title_color,
+                anchor=tk.W
+            )
+            lbl_title.pack(anchor=tk.W, pady=(0, 6))
+        return card, inner, lbl_title
+
+    def _make_obsidian_btn(self, parent, text: str, command=None, variant: str = "secondary",
+                           height: int = 30, width: int = 0, font_size: int = 11, bold: bool = True):
+        """Creates a sleek rounded CTkButton matching Dashboard button variants."""
+        variants = {
+            "primary": ("#3B82F6", "#2563EB", "#FFFFFF", 0, "#3B82F6"),
+            "success": ("#10B981", "#059669", "#FFFFFF", 0, "#10B981"),
+            "danger": ("#EF4444", "#DC2626", "#FFFFFF", 0, "#EF4444"),
+            "warning": ("#D97706", "#B45309", "#FFFFFF", 0, "#D97706"),
+            "purple": ("#8B5CF6", "#7C3AED", "#FFFFFF", 0, "#8B5CF6"),
+            "secondary": ("#1A2230", "#242F42", "#D1D5DB", 1, "#1F2937"),
+        }
+        fg, hov, txt_c, bw, bc = variants.get(variant, variants["secondary"])
+        weight = "bold" if bold else "normal"
+        kwargs = {
+            "text": text,
+            "font": ("Segoe UI", font_size, weight),
+            "fg_color": fg,
+            "hover_color": hov,
+            "text_color": txt_c,
+            "border_width": bw,
+            "border_color": bc,
+            "corner_radius": 7,
+            "height": height,
+            "command": command,
+        }
+        if width > 0:
+            kwargs["width"] = width
+        return ctk.CTkButton(parent, **kwargs)
+
+    def _make_obsidian_entry(self, parent, width: int = 72, textvariable=None,
+                             show: Optional[str] = None, font_color: str = "#79C0FF", mono: bool = True):
+        """Creates a sleek Obsidian rounded entry box."""
+        kwargs = {
+            "width": width,
+            "height": 28,
+            "corner_radius": 6,
+            "border_width": 1,
+            "fg_color": "#0B0E14",
+            "border_color": "#1F2937",
+            "text_color": font_color,
+            "font": ("Consolas" if mono else "Segoe UI", 11, "bold" if mono else "normal"),
+        }
+        if textvariable is not None:
+            kwargs["textvariable"] = textvariable
+        if show is not None:
+            kwargs["show"] = show
+        return ctk.CTkEntry(parent, **kwargs)
+
+    def _make_obsidian_switch(self, parent, variable, text: str = "", command=None,
+                              text_color: str = "#F3F4F6", bold: bool = True):
+        """Creates a modern Obsidian toggle switch."""
+        return ctk.CTkSwitch(
+            parent,
+            text=text,
+            variable=variable,
+            command=command,
+            switch_width=36,
+            switch_height=18,
+            fg_color="#374151",
+            progress_color="#10B981",
+            button_color="#F3F4F6",
+            button_hover_color="#FFFFFF",
+            text_color=text_color,
+            font=("Segoe UI", 11, "bold" if bold else "normal"),
+        )
+
+    def _make_obsidian_combo(self, parent, values, variable=None, width: int = 120, height: int = 26, command=None):
+        """Creates a sleek Obsidian rounded dropdown combobox."""
+        kwargs = {
+            "values": values,
+            "width": width,
+            "height": height,
+            "corner_radius": 6,
+            "border_width": 1,
+            "fg_color": "#0B0E14",
+            "border_color": "#1F2937",
+            "button_color": "#1A2230",
+            "button_hover_color": "#3B82F6",
+            "dropdown_fg_color": "#131822",
+            "dropdown_hover_color": "#1A2230",
+            "dropdown_text_color": "#F3F4F6",
+            "text_color": "#F3F4F6",
+            "font": ("Segoe UI", 10, "bold"),
+            "dropdown_font": ("Segoe UI", 10),
+            "state": "readonly",
+        }
+        if variable is not None:
+            kwargs["variable"] = variable
+        if command is not None:
+            kwargs["command"] = command
+        return ctk.CTkComboBox(parent, **kwargs)
+
+    def _build_header(self):
+        self.header_frame = ctk.CTkFrame(self, fg_color="#0E121A", height=48, corner_radius=0)
+        self.header_frame.pack(fill=tk.X)
+        self.header_frame.pack_propagate(False)
+
+        header_inner = ctk.CTkFrame(self.header_frame, fg_color="transparent", corner_radius=0)
+        header_inner.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
+
+        self.title_lbl = ctk.CTkLabel(
+            header_inner,
+            text="⚡ Tantra Farmer",
+            font=("Segoe UI", 14, "bold"),
+            text_color="#F3F4F6"
         )
         self.title_lbl.pack(side=tk.LEFT)
 
-        self.version_badge = tk.Label(
-            header_frame,
+        self.version_badge = ctk.CTkLabel(
+            header_inner,
             text=f" {APP_VERSION} ",
-            font=("Segoe UI", 8, "bold"),
-            fg="#ffffff",
-            bg="#238636",
-            padx=6,
-            pady=2,
-            relief="flat"
+            font=("Consolas", 10, "bold"),
+            text_color="#10B981",
+            fg_color="#0D2F26",
+            corner_radius=6,
+            height=22
         )
-        self.version_badge.pack(side=tk.LEFT, padx=(8, 0))
+        if not self.is_compact_mode:
+            self.version_badge.pack(side=tk.LEFT, padx=(8, 0))
 
-        btn_compact_txt = "🗖 Normal" if self.is_compact_mode else "🗕 Compact"
-        btn_compact_bg = "#1f6feb" if self.is_compact_mode else "#21262d"
-        self.btn_toggle_compact = tk.Button(
-            header_frame,
+        btn_compact_txt = "Normal" if self.is_compact_mode else "Compact"
+        btn_compact_bg = "#3B82F6" if self.is_compact_mode else "#1A2230"
+        btn_compact_hover = "#2563EB" if self.is_compact_mode else "#242F42"
+        self.btn_toggle_compact = ctk.CTkButton(
+            header_inner,
             text=btn_compact_txt,
-            font=("Segoe UI", 8, "bold"),
-            bg=btn_compact_bg,
-            fg="#ffffff" if self.is_compact_mode else "#c9d1d9",
-            activebackground="#388bfd",
-            activeforeground="#ffffff",
-            relief="flat",
-            padx=8,
-            pady=2,
+            font=("Segoe UI", 11, "bold"),
+            fg_color=btn_compact_bg,
+            hover_color=btn_compact_hover,
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#FFFFFF" if self.is_compact_mode else "#D1D5DB",
+            corner_radius=6,
+            height=26,
+            width=70,
             command=self.toggle_compact_mode
         )
         self.btn_toggle_compact.pack(side=tk.LEFT, padx=(8, 0))
 
+        self.status_pill = ctk.CTkFrame(
+            header_inner,
+            fg_color="#131822",
+            border_width=1,
+            border_color="#1F2937",
+            corner_radius=12,
+            height=28
+        )
+        self.status_pill.pack(side=tk.RIGHT)
+
+        self.status_dot = ctk.CTkLabel(
+            self.status_pill,
+            text="●",
+            font=("Segoe UI", 11, "bold"),
+            text_color="#10B981",
+            width=12
+        )
+        self.status_dot.pack(side=tk.LEFT, padx=(8, 3), pady=2)
+
         start_hk = self.config.get("hotkeys", "start", "f11").upper()
         stop_hk = self.config.get("hotkeys", "stop", "f12").upper()
-        self.status_badge = tk.Label(
-            header_frame,
+        self.status_badge = ctk.CTkLabel(
+            self.status_pill,
             text=f"IDLE ({start_hk} | {stop_hk})",
-            font=("Segoe UI", 9, "bold"),
-            fg="#3fb950",
-            bg="#161b22",
-            padx=12,
-            pady=4,
-            relief="solid",
-            bd=1
+            font=("Consolas", 10, "bold"),
+            text_color="#9CA3AF"
         )
-        self.status_badge.pack(side=tk.RIGHT)
+        self.status_badge.pack(side=tk.LEFT, padx=(0, 10), pady=2)
 
-        tk.Frame(self, bg="#2b2d31", height=1).pack(fill=tk.X)
+        ctk.CTkFrame(self, fg_color="#1F2937", height=1, corner_radius=0).pack(fill=tk.X)
         self._start_status_pulsing()
+
+    def _set_header_status(self, text: str, dot_color: str, text_color: str = "#F3F4F6", pill_bg: str = "#131822", border_color: str = "#1F2937"):
+        if hasattr(self, "status_pill") and self.status_pill.winfo_exists():
+            self.status_pill.configure(fg_color=pill_bg, border_color=border_color)
+        if hasattr(self, "status_dot") and self.status_dot.winfo_exists():
+            self.status_dot.configure(text_color=dot_color)
+        if hasattr(self, "status_badge") and self.status_badge.winfo_exists():
+            self.status_badge.configure(text=text, text_color=text_color)
 
     def _start_status_pulsing(self):
         self._pulse_state = 0
@@ -949,30 +1123,27 @@ class FarmerGUI(tk.Tk):
 
         if getattr(self, "is_character_dead", False):
             self._pulse_state = (getattr(self, "_pulse_state", 0) + 1) % 2
-            bg = "#da3633" if self._pulse_state == 0 else "#8e1515"
-            self.status_badge.config(text="🚨 KARAKTER MATI", bg=bg, fg="#ffffff")
+            dot_c = "#EF4444" if self._pulse_state == 0 else "#F87171"
+            self._set_header_status("KARAKTER MATI", dot_color=dot_c, text_color="#FFFFFF", pill_bg="#7F1D1D", border_color="#EF4444")
         elif getattr(self.bot, "is_running", False):
             self._pulse_state = (getattr(self, "_pulse_state", 0) + 1) % 3
-            colors = ["#238636", "#2ea043", "#3fb950"]
-            symbols = ["●", "◉", "●"]
-            bg = colors[self._pulse_state]
-            sym = symbols[self._pulse_state]
+            dot_colors = ["#10B981", "#34D399", "#6EE7B7"]
             mode = getattr(self, "current_running_task_name", "") or self.selected_mode.get()
-            self.status_badge.config(text=f"{sym} RUNNING ({mode})", bg=bg, fg="#ffffff")
+            self._set_header_status(f"RUNNING ({mode})", dot_color=dot_colors[self._pulse_state], text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
         else:
             start_hk = self.config.get("hotkeys", "start", "f11").upper()
             stop_hk = self.config.get("hotkeys", "stop", "f12").upper()
-            self.status_badge.config(text=f"IDLE ({start_hk} | {stop_hk})", bg="#161b22", fg="#3fb950")
+            self._set_header_status(f"IDLE ({start_hk} | {stop_hk})", dot_color="#10B981", text_color="#9CA3AF", pill_bg="#131822", border_color="#1F2937")
 
         self.after(500, self._pulse_status_loop)
 
     def toggle_compact_mode(self):
         self.is_compact_mode = not self.is_compact_mode
-        self._apply_compact_mode(self.is_compact_mode)
+        self._apply_compact_mode(self.is_compact_mode, log_switch=True)
         self.config.set("ui", "compact_mode", self.is_compact_mode)
         self.config.save()
 
-    def _apply_compact_mode(self, is_compact: bool):
+    def _apply_compact_mode(self, is_compact: bool, log_switch: bool = True):
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
 
@@ -982,7 +1153,7 @@ class FarmerGUI(tk.Tk):
             compact_h = min(760, max(560, sh - 70))
 
             # Snap ke samping kanan jendela game Tantra jika ditemukan
-            if self.wm.hwnd:
+            if hasattr(self, "wm") and self.wm.hwnd:
                 self.wm.update_bounds()
                 game_x, game_y, game_w, game_h = self.wm.client_rect or (0, 0, 800, 600)
                 macro_x = min(sw - compact_w - 5, max(0, game_x + game_w + 2))
@@ -993,72 +1164,91 @@ class FarmerGUI(tk.Tk):
 
             self.geometry(f"{compact_w}x{compact_h}+{macro_x}+{macro_y}")
             if hasattr(self, "btn_toggle_compact"):
-                self.btn_toggle_compact.config(text="🗖 Normal", bg="#1f6feb", fg="#ffffff")
+                self.btn_toggle_compact.configure(text="Normal", fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF")
             if hasattr(self, "title_lbl"):
-                self.title_lbl.config(text="⚡ Tantra Farmer", font=("Segoe UI", 12, "bold"))
-            self.append_log("Tampilan dialihkan ke Mode Compact (Lebar 520px - optimal layar 1366x768).")
+                self.title_lbl.configure(text="⚡ Tantra Farmer")
+            if hasattr(self, "version_badge"):
+                self.version_badge.pack_forget()
+
+            if log_switch and hasattr(self, "txt_log"):
+                self.append_log("Tampilan dialihkan ke Mode Compact (Lebar 520px - optimal layar 1366x768).")
         else:
             self.minsize(460, 480)
             norm_w = min(960, max(880, sw - 40))
             norm_h = min(780, max(620, sh - 80))
             self.geometry(f"{norm_w}x{norm_h}")
             if hasattr(self, "btn_toggle_compact"):
-                self.btn_toggle_compact.config(text="🗕 Compact", bg="#21262d", fg="#c9d1d9")
+                self.btn_toggle_compact.configure(text="Compact", fg_color="#1A2230", hover_color="#242F42", text_color="#D1D5DB")
             if hasattr(self, "title_lbl"):
-                self.title_lbl.config(text="⚡ Tantra Auto-Farmer & Inventory Manager", font=("Segoe UI", 13, "bold"))
-            self.append_log("Tampilan dialihkan ke Mode Normal.")
+                self.title_lbl.configure(text="⚡ Tantra Farmer")
+            if hasattr(self, "version_badge"):
+                self.version_badge.pack(side=tk.LEFT, padx=(8, 0), after=self.title_lbl)
+
+            if log_switch and hasattr(self, "txt_log"):
+                self.append_log("Tampilan dialihkan ke Mode Normal.")
+
+        # Pastikan seluruh panel (sidebar, footer, kontrol, mode, shortcut, log) tetap tampil di Compact & Normal
+        if hasattr(self, "sidebar_frame") and hasattr(self, "content_area") and not self.sidebar_frame.winfo_ismapped():
+            self.sidebar_frame.pack(side=tk.LEFT, fill=tk.Y, before=self.content_area)
+        if hasattr(self, "sidebar_divider") and hasattr(self, "content_area") and not self.sidebar_divider.winfo_ismapped():
+            self.sidebar_divider.pack(side=tk.LEFT, fill=tk.Y, before=self.content_area)
+        if hasattr(self, "footer_frame") and not self.footer_frame.winfo_ismapped():
+            self.footer_frame.pack(fill=tk.X, side=tk.BOTTOM)
+        if hasattr(self, "lbl_compact_mode_hint"):
+            self.lbl_compact_mode_hint.pack_forget()
 
         self._update_sidebar(is_compact)
+        self._sync_dashboard_mode_cards()
         wrap_val = 380 if is_compact else 720
-        if hasattr(self, "_mode_radiobuttons") and self._mode_radiobuttons:
-            for rb in self._mode_radiobuttons:
+        if hasattr(self, "_dash_mode_descs"):
+            desc_wrap = 340 if is_compact else 680
+            for lbl_d in self._dash_mode_descs:
                 try:
-                    rb.config(wraplength=wrap_val)
+                    lbl_d.configure(wraplength=desc_wrap)
                 except Exception:
                     pass
-
         if hasattr(self, "_responsive_labels"):
             for lbl, c_txt, n_txt in self._responsive_labels:
                 try:
-                    lbl.config(text=c_txt if is_compact else n_txt, wraplength=wrap_val)
+                    lbl.configure(text=c_txt if is_compact else n_txt, wraplength=wrap_val)
                 except Exception:
                     pass
 
         if hasattr(self, "_responsive_checkbuttons"):
             for cb, c_txt, n_txt in self._responsive_checkbuttons:
                 try:
-                    cb.config(text=c_txt if is_compact else n_txt, wraplength=wrap_val)
+                    cb.configure(text=c_txt if is_compact else n_txt, wraplength=wrap_val)
                 except Exception:
                     pass
 
     def _update_tab_titles(self, is_compact: bool):
         self._update_sidebar(is_compact)
+        self._sync_dashboard_mode_cards()
 
     def _build_sidebar_and_content(self):
-        self.main_container = tk.Frame(self, bg="#111214")
+        self.main_container = ctk.CTkFrame(self, fg_color="#0B0E14", corner_radius=0)
         self.main_container.pack(fill=tk.BOTH, expand=True)
 
-        sidebar_w = 56 if self.is_compact_mode else 190
-        self.sidebar_frame = tk.Frame(self.main_container, bg="#18191c", width=sidebar_w)
+        self.sidebar_frame = ctk.CTkFrame(self.main_container, fg_color="#0E121A", width=56, corner_radius=0)
         self.sidebar_frame.pack(side=tk.LEFT, fill=tk.Y)
         self.sidebar_frame.pack_propagate(False)
 
-        self.sidebar_divider = tk.Frame(self.main_container, bg="#2b2d31", width=1)
+        self.sidebar_divider = ctk.CTkFrame(self.main_container, fg_color="#1F2937", width=1, corner_radius=0)
         self.sidebar_divider.pack(side=tk.LEFT, fill=tk.Y)
 
-        self.content_area = tk.Frame(self.main_container, bg="#222428")
+        self.content_area = ctk.CTkFrame(self.main_container, fg_color="#0B0E14", corner_radius=0)
         self.content_area.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        # Create tab frames inside content_area
-        self.tab_dashboard = tk.Frame(self.content_area, bg="#222428")
-        self.tab_area = tk.Frame(self.content_area, bg="#222428")
-        self.tab_inspector = tk.Frame(self.content_area, bg="#222428")
-        self.tab_storage_whitelist = tk.Frame(self.content_area, bg="#222428")
-        self.tab_storage_withdraw_blacklist = tk.Frame(self.content_area, bg="#222428")
-        self.tab_whitelist = tk.Frame(self.content_area, bg="#222428")
-        self.tab_skill = tk.Frame(self.content_area, bg="#222428")
-        self.tab_pot = tk.Frame(self.content_area, bg="#222428")
-        self.tab_settings = tk.Frame(self.content_area, bg="#222428")
+        # Create tab frames inside content_area (all tabs use Obsidian #0B0E14)
+        self.tab_dashboard = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_area = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_inspector = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_storage_whitelist = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_storage_withdraw_blacklist = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_whitelist = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_skill = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_pot = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_settings = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
 
         self.tab_map = {
             "dashboard": (self.tab_dashboard, "📊", "Dashboard"),
@@ -1092,56 +1282,80 @@ class FarmerGUI(tk.Tk):
     def _build_notebook(self):
         self._build_sidebar_and_content()
 
+    def _bind_sidebar_tooltip(self, widget, text: str):
+        tooltip_win = [None]
+
+        def show_tip(event=None):
+            if tooltip_win[0] is not None:
+                return
+            try:
+                tw = tk.Toplevel(self)
+                tw.wm_overrideredirect(True)
+                tw.configure(bg="#1F2937")
+                x = widget.winfo_rootx() + widget.winfo_width() + 6
+                y = widget.winfo_rooty() + 4
+                tw.wm_geometry(f"+{x}+{y}")
+                lbl = tk.Label(
+                    tw,
+                    text=f" {text} ",
+                    bg="#131822",
+                    fg="#F3F4F6",
+                    font=("Segoe UI", 9, "bold"),
+                    padx=6,
+                    pady=3
+                )
+                lbl.pack(padx=1, pady=1)
+                tooltip_win[0] = tw
+            except Exception:
+                pass
+
+        def hide_tip(event=None):
+            if tooltip_win[0] is not None:
+                try:
+                    tooltip_win[0].destroy()
+                except Exception:
+                    pass
+                tooltip_win[0] = None
+
+        widget.bind("<Enter>", show_tip, add="+")
+        widget.bind("<Leave>", hide_tip, add="+")
+
     def _build_sidebar_buttons(self):
         for widget in self.sidebar_frame.winfo_children():
             widget.destroy()
 
         self.sidebar_buttons = {}
 
-        lbl_nav = tk.Label(
+        ctk.CTkLabel(
             self.sidebar_frame,
-            text="NAVIGASI" if not self.is_compact_mode else "•••",
-            font=("Segoe UI", 7, "bold"),
-            bg="#18191c",
-            fg="#484f58",
-            pady=6
-        )
-        lbl_nav.pack(fill=tk.X, padx=8, pady=(4, 2))
+            text="•••",
+            font=("Segoe UI", 10, "bold"),
+            text_color="#4B5563",
+            height=22
+        ).pack(fill=tk.X, padx=6, pady=(6, 4))
 
         for key, (frame, icon, title) in self.tab_map.items():
-            btn_txt = f"  {icon}  {title}" if not self.is_compact_mode else f"{icon}"
-            
-            btn_container = tk.Frame(self.sidebar_frame, bg="#18191c", height=36)
-            btn_container.pack(fill=tk.X, padx=4, pady=2)
+            btn_container = ctk.CTkFrame(self.sidebar_frame, fg_color="transparent", height=40, corner_radius=0)
+            btn_container.pack(fill=tk.X, padx=0, pady=2)
             btn_container.pack_propagate(False)
 
-            indicator = tk.Frame(btn_container, bg="#18191c", width=3)
-            indicator.pack(side=tk.LEFT, fill=tk.Y)
+            indicator = ctk.CTkFrame(btn_container, fg_color="transparent", width=3, height=22, corner_radius=2)
+            indicator.pack(side=tk.LEFT, padx=(3, 4), pady=9)
 
-            btn = tk.Button(
+            btn = ctk.CTkButton(
                 btn_container,
-                text=btn_txt,
-                font=("Segoe UI", 9 if not self.is_compact_mode else 11, "bold" if key == getattr(self, "current_tab", "dashboard") else "normal"),
-                bg="#18191c",
-                fg="#c9d1d9",
-                activebackground="#2b2d31",
-                activeforeground="#ffffff",
-                relief="flat",
-                anchor=tk.W if not self.is_compact_mode else tk.CENTER,
-                padx=6,
+                text=icon,
+                font=("Segoe UI", 16),
+                fg_color="transparent",
+                hover_color="#1A2230",
+                text_color="#9CA3AF",
+                corner_radius=8,
+                width=40,
+                height=34,
                 command=lambda k=key: self.select_tab(k)
             )
-            btn.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-            def on_enter(e, b=btn, k=key):
-                if k != getattr(self, "current_tab", None):
-                    b.config(bg="#21262d", fg="#ffffff")
-            def on_leave(e, b=btn, k=key):
-                if k != getattr(self, "current_tab", None):
-                    b.config(bg="#18191c", fg="#8b949e")
-
-            btn.bind("<Enter>", on_enter)
-            btn.bind("<Leave>", on_leave)
+            btn.pack(side=tk.LEFT, padx=(0, 6), pady=3)
+            self._bind_sidebar_tooltip(btn, title)
 
             self.sidebar_buttons[key] = (btn_container, indicator, btn)
 
@@ -1157,566 +1371,687 @@ class FarmerGUI(tk.Tk):
                 frame.pack_forget()
 
         for k, (container, indicator, btn) in self.sidebar_buttons.items():
-            _, icon, title = self.tab_map[k]
-            btn_txt = f"  {icon}  {title}" if not self.is_compact_mode else f"{icon}"
             if k == key:
-                container.config(bg="#21262d")
-                indicator.config(bg="#1f6feb")
-                btn.config(bg="#21262d", fg="#58a6ff", font=("Segoe UI", 9 if not self.is_compact_mode else 11, "bold"))
+                indicator.configure(fg_color="#3B82F6")
+                btn.configure(fg_color="#1A2230", text_color="#F3F4F6")
             else:
-                container.config(bg="#18191c")
-                indicator.config(bg="#18191c")
-                btn.config(bg="#18191c", fg="#8b949e", font=("Segoe UI", 9 if not self.is_compact_mode else 11, "normal"))
+                indicator.configure(fg_color="transparent")
+                btn.configure(fg_color="transparent", text_color="#9CA3AF")
 
     def _update_sidebar(self, is_compact: bool):
         if not hasattr(self, "sidebar_frame"):
             return
-        self.sidebar_frame.config(width=56 if is_compact else 190)
-        self._build_sidebar_buttons()
+        self.sidebar_frame.configure(width=56)
         self.select_tab(getattr(self, "current_tab", "dashboard"))
 
     # =========================================================================
-    # TAB 1: Dashboard
+    # TAB 1: Dashboard (Obsidian Dark CustomTkinter Layout - Issue #31)
     # =========================================================================
     def _build_dashboard_tab(self):
-        _, scroll_inner = self._create_scrollable_container(self.tab_dashboard, bg="#18191c")
-        container = tk.Frame(scroll_inner, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        self.dash_scroll = ctk.CTkScrollableFrame(
+            self.tab_dashboard,
+            fg_color="#0B0E14",
+            corner_radius=0,
+            scrollbar_fg_color="#0B0E14",
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
+        )
+        self.dash_scroll.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
 
-        # 1. Mode Operasi Card
-        mode_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        mode_card.pack(fill=tk.X, pady=(0, 10))
+        container = ctk.CTkFrame(self.dash_scroll, fg_color="transparent", corner_radius=0)
+        container.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
 
-        tk.Label(
-            mode_card,
-            text="🎯 PILIH MODE OPERASI",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 6))
+        # ---------------------------------------------------------------------
+        # 1. VITALS KARAKTER (2-COLUMN COCKPIT HUD - PALING ATAS)
+        # ---------------------------------------------------------------------
+        self.dash_vitals_card = ctk.CTkFrame(
+            container,
+            fg_color="#131822",
+            corner_radius=10,
+            border_width=1,
+            border_color="#1F2937"
+        )
+        self.dash_vitals_card.pack(fill=tk.X, pady=(0, 6))
 
-        self.selected_mode = tk.StringVar(value="auto_storage_merchant_loop")
+        vitals_inner = ctk.CTkFrame(self.dash_vitals_card, fg_color="transparent")
+        vitals_inner.pack(fill=tk.X, padx=10, pady=7)
 
-        modes = [
-            ("🔄 Full Auto Loop (Tarik Gudang ➔ Jual NPC Ashuri)", "auto_storage_merchant_loop"),
-            ("⚔️ Auto Hunt Loop (Auto Simpan Gudang + Auto Skill)", "hunt_auto_deposit"),
-            ("⚡ Auto Skill Standalone (Hanya Auto Skill tanpa pindah tas)", "auto_skill_standalone"),
-            ("🧪 Auto Pot Standalone (Hanya Auto Pot HP/TP tanpa aksi lain)", "auto_pot_standalone"),
-            ("📥 Tas ➔ Gudang (Simpan ke Gudang dengan Filter Blacklist)", "inv_to_storage"),
-            ("📤 Gudang ➔ Tas (Tarik barang ke Slot Kosong Tas)", "storage_to_inv"),
-            ("💰 Tas ➔ NPC Merchant (Jual item tas kecuali Blacklist)", "inv_to_merchant")
-        ]
+        vitals_head = ctk.CTkFrame(vitals_inner, fg_color="transparent")
+        vitals_head.pack(fill=tk.X, pady=(0, 5))
 
-        self._mode_radiobuttons = []
-        wrap_val = 380 if self.is_compact_mode else 720
+        ctk.CTkLabel(
+            vitals_head,
+            text="❤️ VITALS KARAKTER",
+            font=("Segoe UI", 11, "bold"),
+            text_color="#F3F4F6",
+            height=20
+        ).pack(side=tk.LEFT)
 
-        for text, val in modes:
-            rb = tk.Radiobutton(
-                mode_card,
-                text=text,
-                value=val,
-                variable=self.selected_mode,
-                bg="#222428",
-                fg="#e1e2e6",
-                selectcolor="#161b22",
-                activebackground="#222428",
-                activeforeground="#58a6ff",
-                font=("Segoe UI", 10),
-                wraplength=wrap_val,
-                justify=tk.LEFT,
-                anchor=tk.W
-            )
-            rb.pack(anchor=tk.W, fill=tk.X, pady=3)
-            self._mode_radiobuttons.append(rb)
+        self.lbl_dash_vitals_status = ctk.CTkLabel(
+            vitals_head,
+            text="STANDBY",
+            font=("Consolas", 9, "bold"),
+            fg_color="#1A2230",
+            text_color="#9CA3AF",
+            corner_radius=5,
+            height=20,
+            padx=8
+        )
+        self.lbl_dash_vitals_status.pack(side=tk.RIGHT)
 
-        # 2. Kontrol Eksekusi Card
-        ctrl_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        ctrl_card.pack(fill=tk.X, pady=(0, 10))
+        vitals_bars = ctk.CTkFrame(vitals_inner, fg_color="transparent")
+        vitals_bars.pack(fill=tk.X)
+        vitals_bars.grid_columnconfigure(0, weight=1, uniform="vcol")
+        vitals_bars.grid_columnconfigure(1, weight=1, uniform="vcol")
 
-        tk.Label(
-            ctrl_card,
-            text="⚡ KONTROL EKSEKUSI & WINDOW",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 8))
+        # Left column: HP
+        hp_col = ctk.CTkFrame(vitals_bars, fg_color="transparent")
+        hp_col.grid(row=0, column=0, sticky="ew", padx=(0, 8))
 
-        act_row = tk.Frame(ctrl_card, bg="#222428")
-        act_row.pack(fill=tk.X, pady=(0, 6))
+        hp_label_row = ctk.CTkFrame(hp_col, fg_color="transparent")
+        hp_label_row.pack(fill=tk.X, pady=(0, 2))
+        ctk.CTkLabel(hp_label_row, text="HP", font=("Segoe UI", 10, "bold"), text_color="#EF4444", height=16).pack(side=tk.LEFT)
+        self.lbl_dash_hp_pct = ctk.CTkLabel(
+            hp_label_row, text="100.0% [Standby]", font=("Consolas", 9, "bold"), text_color="#F3F4F6", height=16
+        )
+        self.lbl_dash_hp_pct.pack(side=tk.RIGHT)
+
+        self.dash_bar_hp = ctk.CTkProgressBar(
+            hp_col, height=8, corner_radius=4, fg_color="#1F2937", progress_color="#10B981"
+        )
+        self.dash_bar_hp.pack(fill=tk.X)
+        self.dash_bar_hp.set(1.0)
+
+        # Right column: TP / Mana
+        tp_col = ctk.CTkFrame(vitals_bars, fg_color="transparent")
+        tp_col.grid(row=0, column=1, sticky="ew")
+
+        tp_label_row = ctk.CTkFrame(tp_col, fg_color="transparent")
+        tp_label_row.pack(fill=tk.X, pady=(0, 2))
+        ctk.CTkLabel(tp_label_row, text="TP", font=("Segoe UI", 10, "bold"), text_color="#3B82F6", height=16).pack(side=tk.LEFT)
+        self.lbl_dash_tp_pct = ctk.CTkLabel(
+            tp_label_row, text="100.0% [Standby]", font=("Consolas", 9, "bold"), text_color="#F3F4F6", height=16
+        )
+        self.lbl_dash_tp_pct.pack(side=tk.RIGHT)
+
+        self.dash_bar_tp = ctk.CTkProgressBar(
+            tp_col, height=8, corner_radius=4, fg_color="#1F2937", progress_color="#3B82F6"
+        )
+        self.dash_bar_tp.pack(fill=tk.X)
+        self.dash_bar_tp.set(1.0)
+
+        # ---------------------------------------------------------------------
+        # 2. KONTROL EKSEKUSI & WINDOW
+        # ---------------------------------------------------------------------
+        self.dash_ctrl_card = ctk.CTkFrame(
+            container,
+            fg_color="#131822",
+            corner_radius=10,
+            border_width=1,
+            border_color="#1F2937"
+        )
+        self.dash_ctrl_card.pack(fill=tk.X, pady=(0, 6))
+
+        ctrl_inner = ctk.CTkFrame(self.dash_ctrl_card, fg_color="transparent")
+        ctrl_inner.pack(fill=tk.X, padx=10, pady=7)
+
+        ctrl_head = ctk.CTkFrame(ctrl_inner, fg_color="transparent")
+        ctrl_head.pack(fill=tk.X, pady=(0, 5))
+
+        ctk.CTkLabel(
+            ctrl_head,
+            text="⚡ KONTROL EKSEKUSI",
+            font=("Segoe UI", 11, "bold"),
+            text_color="#F3F4F6",
+            height=18
+        ).pack(side=tk.LEFT)
+
+        self.lbl_compact_mode_hint = ctk.CTkLabel(
+            ctrl_head,
+            text="Mode: Full Auto Loop",
+            font=("Consolas", 9),
+            text_color="#9CA3AF",
+            height=18
+        )
+
+        act_row = ctk.CTkFrame(ctrl_inner, fg_color="transparent")
+        act_row.pack(fill=tk.X)
 
         start_k = self.config.get("hotkeys", "start", "f11").upper()
         stop_k = self.config.get("hotkeys", "stop", "f12").upper()
 
-        self.btn_start = ModernButton(
+        self.btn_start = ctk.CTkButton(
             act_row,
             text=f"▶ MULAI ({start_k})",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            active_bg="#3fb950",
-            fg="#ffffff",
-            corner_radius=8,
-            height=38,
+            font=("Segoe UI", 11, "bold"),
+            fg_color="#10B981",
+            hover_color="#059669",
+            text_color="#FFFFFF",
+            corner_radius=7,
+            height=34,
             command=self.start_macro
         )
-        self.btn_start.pack(side=tk.LEFT, padx=(0, 8), fill=tk.X, expand=True)
+        self.btn_start.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
 
-        self.btn_stop = ModernButton(
+        self.btn_stop = ctk.CTkButton(
             act_row,
             text=f"⏹ STOP ({stop_k})",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            btn_bg="#da3633",
-            hover_bg="#f85149",
-            active_bg="#ff7b72",
-            fg="#ffffff",
-            corner_radius=8,
-            height=38,
+            font=("Segoe UI", 11, "bold"),
+            fg_color="#EF4444",
+            hover_color="#DC2626",
+            text_color="#FFFFFF",
+            corner_radius=7,
+            height=34,
             command=self.stop_macro
         )
         self.btn_stop.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        win_row = tk.Frame(ctrl_card, bg="#222428")
-        win_row.pack(fill=tk.X)
+        self.dash_win_row = ctk.CTkFrame(ctrl_inner, fg_color="transparent")
+        self.dash_win_row.pack(fill=tk.X, pady=(6, 0))
 
-        self.btn_zeroin = ModernButton(
-            win_row,
-            text="📍 Reset Posisi (0, 0)",
-            font=("Segoe UI", 8, "bold"),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            active_bg="#3e4451",
-            fg="#58a6ff",
+        self.btn_zeroin = ctk.CTkButton(
+            self.dash_win_row,
+            text="Reset Posisi",
+            font=("Segoe UI", 10, "bold"),
+            fg_color="#1A2230",
+            hover_color="#242F42",
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#D1D5DB",
             corner_radius=6,
-            height=28,
+            height=26,
             command=self.zeroin_game_window
         )
-        self.btn_zeroin.pack(side=tk.LEFT, padx=(0, 4), fill=tk.X, expand=True)
+        self.btn_zeroin.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
 
-        self.btn_snap = ModernButton(
-            win_row,
-            text="🧲 Tempel ke Game",
-            font=("Segoe UI", 8, "bold"),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            active_bg="#3e4451",
-            fg="#79c0ff",
+        self.btn_snap = ctk.CTkButton(
+            self.dash_win_row,
+            text="Tempel ke Game",
+            font=("Segoe UI", 10, "bold"),
+            fg_color="#1A2230",
+            hover_color="#242F42",
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#D1D5DB",
             corner_radius=6,
-            height=28,
+            height=26,
             command=self.snap_macro_beside_game
         )
-        self.btn_snap.pack(side=tk.LEFT, padx=(0, 4), fill=tk.X, expand=True)
+        self.btn_snap.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
 
-        self.btn_find_window = ModernButton(
-            win_row,
-            text="🔍 Deteksi Game",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#30363d",
-            hover_bg="#3e4451",
-            active_bg="#484f58",
-            fg="#c9d1d9",
+        self.btn_find_window = ctk.CTkButton(
+            self.dash_win_row,
+            text="Deteksi Game",
+            font=("Segoe UI", 10, "bold"),
+            fg_color="#1A2230",
+            hover_color="#242F42",
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#D1D5DB",
             corner_radius=6,
-            height=28,
+            height=26,
             command=self.check_game_window
         )
         self.btn_find_window.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        # 3. Quick Shortcuts Panel
-        quick_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=10)
-        quick_card.pack(fill=tk.X, pady=(0, 10))
+        # ---------------------------------------------------------------------
+        # 3. PILIH MODE OPERASI (2-Column Compact Grid agar Muat 1 Layar)
+        # ---------------------------------------------------------------------
+        self.dash_mode_card = ctk.CTkFrame(
+            container,
+            fg_color="#131822",
+            corner_radius=10,
+            border_width=1,
+            border_color="#1F2937"
+        )
+        self.dash_mode_card.pack(fill=tk.X, pady=(0, 6))
 
-        tk.Label(
-            quick_card,
+        mode_inner = ctk.CTkFrame(self.dash_mode_card, fg_color="transparent")
+        mode_inner.pack(fill=tk.X, padx=10, pady=7)
+
+        mode_head = ctk.CTkFrame(mode_inner, fg_color="transparent")
+        mode_head.pack(fill=tk.X, pady=(0, 4))
+
+        ctk.CTkLabel(
+            mode_head,
+            text="🎯 PILIH MODE OPERASI",
+            font=("Segoe UI", 11, "bold"),
+            text_color="#F3F4F6",
+            height=18
+        ).pack(side=tk.LEFT)
+
+        self.lbl_dash_mode_desc = ctk.CTkLabel(
+            mode_head,
+            text="",
+            font=("Segoe UI", 10),
+            text_color="#60A5FA",
+            anchor=tk.E,
+            height=18
+        )
+        self.lbl_dash_mode_desc.pack(side=tk.RIGHT, padx=(8, 0))
+
+        self.selected_mode = tk.StringVar(value="auto_storage_merchant_loop")
+
+        modes = [
+            ("Full Auto Loop", "Tarik barang dari Gudang lalu jual ke NPC Ashuri", "auto_storage_merchant_loop"),
+            ("Auto Hunt Loop", "Pantau tas, simpan drop ke Gudang + Auto Skill", "hunt_auto_deposit"),
+            ("Auto Skill Standalone", "Jalankan Auto Skill / Auto Buff tanpa pindah tas", "auto_skill_standalone"),
+            ("Auto Pot Standalone", "Pantau bar HP & TP dan minum pot otomatis", "auto_pot_standalone"),
+            ("Tas ➔ Gudang", "Pindahkan isi tas ke Gudang (kecuali Blacklist)", "inv_to_storage"),
+            ("Gudang ➔ Tas", "Tarik item Gudang ke slot kosong tas", "storage_to_inv"),
+            ("Tas ➔ NPC Merchant", "Jual isi tas ke toko NPC (kecuali Blacklist)", "inv_to_merchant")
+        ]
+
+        self._mode_radiobuttons = []
+        self._dash_mode_descs = []
+        self._dash_mode_rows = {}
+        self._dash_mode_titles = {val: title for title, _, val in modes}
+        self._dash_mode_descs_map = {val: desc for _, desc, val in modes}
+
+        def _on_select_dash_mode(val=None):
+            if val is not None:
+                self.selected_mode.set(val)
+            self._sync_dashboard_mode_cards()
+
+        mode_grid = ctk.CTkFrame(mode_inner, fg_color="transparent")
+        mode_grid.pack(fill=tk.X)
+        mode_grid.grid_columnconfigure(0, weight=1, uniform="mcol")
+        mode_grid.grid_columnconfigure(1, weight=1, uniform="mcol")
+
+        for idx, (title, desc, val) in enumerate(modes):
+            r_idx = idx // 2
+            c_idx = idx % 2
+            row_card = ctk.CTkFrame(
+                mode_grid,
+                fg_color="#161C28",
+                corner_radius=6,
+                border_width=1,
+                border_color="#1F2937",
+                height=32,
+                cursor="hand2"
+            )
+            pad_r = (0, 6) if c_idx == 0 else (0, 0)
+            pad_b = (0, 4) if r_idx < 3 else (0, 0)
+            row_card.grid(row=r_idx, column=c_idx, sticky="ew", padx=pad_r, pady=pad_b)
+            row_card.grid_propagate(False)
+
+            rb = ctk.CTkRadioButton(
+                row_card,
+                text="",
+                value=val,
+                variable=self.selected_mode,
+                width=18,
+                radiobutton_width=14,
+                radiobutton_height=14,
+                border_width_unchecked=2,
+                border_width_checked=4,
+                fg_color="#3B82F6",
+                hover_color="#60A5FA",
+                border_color="#4B5563",
+                command=lambda v=val: _on_select_dash_mode(v)
+            )
+            rb.pack(side=tk.LEFT, padx=(8, 4))
+            self._mode_radiobuttons.append(rb)
+
+            lbl_t = ctk.CTkLabel(
+                row_card,
+                text=title,
+                font=("Segoe UI", 11, "bold"),
+                text_color="#F3F4F6",
+                anchor=tk.W,
+                cursor="hand2"
+            )
+            lbl_t.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+
+            for w in (row_card, lbl_t):
+                w.bind("<Button-1>", lambda e, v=val: _on_select_dash_mode(v))
+
+            self._dash_mode_rows[val] = (row_card, lbl_t)
+
+        self._sync_dashboard_mode_cards()
+
+        # ---------------------------------------------------------------------
+        # 4. SHORTCUT AKSI LANGSUNG (Grid 2x2 Obsidian Cards + Left Accent)
+        # ---------------------------------------------------------------------
+        self.dash_quick_card = ctk.CTkFrame(
+            container,
+            fg_color="#131822",
+            corner_radius=10,
+            border_width=1,
+            border_color="#1F2937"
+        )
+        self.dash_quick_card.pack(fill=tk.X, pady=(0, 6))
+
+        quick_inner = ctk.CTkFrame(self.dash_quick_card, fg_color="transparent")
+        quick_inner.pack(fill=tk.X, padx=10, pady=7)
+
+        ctk.CTkLabel(
+            quick_inner,
             text="⚡ SHORTCUT AKSI LANGSUNG",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            fg="#d29922"
-        ).pack(anchor=tk.W, pady=(0, 6))
+            font=("Segoe UI", 11, "bold"),
+            text_color="#F3F4F6",
+            height=18
+        ).pack(anchor=tk.W, pady=(0, 5))
 
-        # Row 1 (2 buttons)
-        q_row1 = tk.Frame(quick_card, bg="#222428")
-        q_row1.pack(fill=tk.X, pady=(0, 4))
-
-        # Row 2 (2 buttons)
-        q_row2 = tk.Frame(quick_card, bg="#222428")
-        q_row2.pack(fill=tk.X)
+        q_grid = ctk.CTkFrame(quick_inner, fg_color="transparent")
+        q_grid.pack(fill=tk.X)
+        q_grid.grid_columnconfigure(0, weight=1, uniform="qcol")
+        q_grid.grid_columnconfigure(1, weight=1, uniform="qcol")
 
         s2i_hk = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
         i2n_hk = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
         pop_hk = self.config.get("hotkeys", "dismiss_popup", "f8").upper()
         loop_hk = self.config.get("hotkeys", "auto_loop", "f7").upper()
 
-        self.btn_quick_loop = ModernButton(
-            q_row1,
-            text=f"🔄 Auto Loop [{loop_hk}]",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            active_bg="#3fb950",
-            fg="#ffffff",
-            corner_radius=6,
-            height=32,
-            command=lambda: self.run_specific_task("auto_storage_merchant_loop")
+        def _make_shortcut_card(row_idx, col_idx, label_text, hk_str, accent_color, task_name):
+            sc = ctk.CTkFrame(
+                q_grid,
+                fg_color="#161C28",
+                corner_radius=7,
+                border_width=1,
+                border_color="#1F2937",
+                height=34,
+                cursor="hand2"
+            )
+            pad_r = (0, 6) if col_idx == 0 else (0, 0)
+            pad_b = (0, 5) if row_idx == 0 else (0, 0)
+            sc.grid(row=row_idx, column=col_idx, sticky="ew", padx=pad_r, pady=pad_b)
+            sc.grid_propagate(False)
+
+            accent_bar = ctk.CTkFrame(sc, fg_color=accent_color, width=4, height=18, corner_radius=2)
+            accent_bar.pack(side=tk.LEFT, padx=(8, 8), pady=7)
+
+            lbl_name = ctk.CTkLabel(
+                sc,
+                text=label_text,
+                font=("Segoe UI", 11, "bold"),
+                text_color="#F3F4F6",
+                cursor="hand2"
+            )
+            lbl_name.pack(side=tk.LEFT)
+
+            hk_badge = ctk.CTkLabel(
+                sc,
+                text=f"[{hk_str}]",
+                font=("Consolas", 9, "bold"),
+                fg_color="#0B0E14",
+                text_color="#9CA3AF",
+                corner_radius=4,
+                height=20,
+                padx=6,
+                cursor="hand2"
+            )
+            hk_badge.pack(side=tk.RIGHT, padx=(4, 8))
+
+            def on_enter(e):
+                sc.configure(fg_color="#1E2636", border_color=accent_color)
+
+            def on_leave(e):
+                sc.configure(fg_color="#161C28", border_color="#1F2937")
+
+            def on_click(e):
+                self.run_specific_task(task_name)
+
+            for w in (sc, accent_bar, lbl_name, hk_badge):
+                w.bind("<Enter>", on_enter)
+                w.bind("<Leave>", on_leave)
+                w.bind("<Button-1>", on_click)
+
+            return hk_badge
+
+        self.lbl_quick_loop_hk = _make_shortcut_card(0, 0, "Auto Loop", loop_hk, "#10B981", "auto_storage_merchant_loop")
+        self.lbl_quick_s2i_hk = _make_shortcut_card(0, 1, "Tarik Storage", s2i_hk, "#3B82F6", "storage_to_inv")
+        self.lbl_quick_i2n_hk = _make_shortcut_card(1, 0, "Jual ke NPC", i2n_hk, "#8B5CF6", "inv_to_merchant")
+        self.lbl_quick_popup_hk = _make_shortcut_card(1, 1, "Tutup Popup", pop_hk, "#F59E0B", "dismiss_popup")
+
+        # ---------------------------------------------------------------------
+        # 5. LOG EKSEKUSI AKTIF
+        # ---------------------------------------------------------------------
+        self.dash_log_card = ctk.CTkFrame(
+            container,
+            fg_color="#131822",
+            corner_radius=10,
+            border_width=1,
+            border_color="#1F2937"
         )
-        self.btn_quick_loop.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
+        self.dash_log_card.pack(fill=tk.BOTH, expand=True, pady=(0, 2))
 
-        self.btn_quick_s2i = ModernButton(
-            q_row1,
-            text=f"📦 Tarik Storage [{s2i_hk}]",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            active_bg="#58a6ff",
-            fg="#ffffff",
-            corner_radius=6,
-            height=32,
-            command=lambda: self.run_specific_task("storage_to_inv")
-        )
-        self.btn_quick_s2i.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        log_inner = ctk.CTkFrame(self.dash_log_card, fg_color="transparent")
+        log_inner.pack(fill=tk.BOTH, expand=True, padx=10, pady=7)
 
-        self.btn_quick_i2n = ModernButton(
-            q_row2,
-            text=f"💰 Jual ke NPC [{i2n_hk}]",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#8957e5",
-            hover_bg="#a371f7",
-            active_bg="#bc8cff",
-            fg="#ffffff",
-            corner_radius=6,
-            height=32,
-            command=lambda: self.run_specific_task("inv_to_merchant")
-        )
-        self.btn_quick_i2n.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
+        log_head = ctk.CTkFrame(log_inner, fg_color="transparent")
+        log_head.pack(fill=tk.X, pady=(0, 4))
 
-        self.btn_quick_popup = ModernButton(
-            q_row2,
-            text=f"🛡️ Tutup Popup [{pop_hk}]",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#d29922",
-            hover_bg="#e3b341",
-            active_bg="#f2cc60",
-            fg="#0d1117",
-            corner_radius=6,
-            height=32,
-            command=lambda: self.run_specific_task("dismiss_popup")
-        )
-        self.btn_quick_popup.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        # 4. Live Character Vitals HUD Card
-        vitals_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=10)
-        vitals_card.pack(fill=tk.X, pady=(0, 10))
-
-        vitals_head = tk.Frame(vitals_card, bg="#222428")
-        vitals_head.pack(fill=tk.X, pady=(0, 6))
-
-        tk.Label(
-            vitals_head,
-            text="❤️ VITALS KARAKTER (LIVE HUD)",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(side=tk.LEFT)
-
-        self.lbl_dash_vitals_status = tk.Label(
-            vitals_head,
-            text="○ STANDBY",
-            font=("Segoe UI", 8, "bold"),
-            bg="#18191c",
-            fg="#8b949e",
-            padx=8,
-            pady=2,
-            relief="flat"
-        )
-        self.lbl_dash_vitals_status.pack(side=tk.RIGHT)
-
-        self.dash_bar_hp = ModernProgressBar(vitals_card, height=18, fill_color="#2ea043")
-        self.dash_bar_hp.pack(fill=tk.X, pady=(2, 4))
-        self.dash_bar_hp.set_value(100.0, text="❤️ HP: 100.0%  [Standby]", is_hp=True)
-
-        self.dash_bar_tp = ModernProgressBar(vitals_card, height=18, fill_color="#388bfd")
-        self.dash_bar_tp.pack(fill=tk.X, pady=(0, 2))
-        self.dash_bar_tp.set_value(100.0, text="💙 TP: 100.0%  [Standby]", is_hp=False)
-
-        # 5. Color-Coded Execution Log Card
-        log_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=10, pady=10)
-        log_card.pack(fill=tk.BOTH, expand=True)
-
-        log_head = tk.Frame(log_card, bg="#222428")
-        log_head.pack(fill=tk.X, pady=(0, 6))
-
-        tk.Label(
+        ctk.CTkLabel(
             log_head,
             text="📊 LOG EKSEKUSI AKTIF",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
+            font=("Segoe UI", 11, "bold"),
+            text_color="#F3F4F6",
+            height=20
         ).pack(side=tk.LEFT)
 
         def clear_log():
             self.txt_log.delete("1.0", tk.END)
             self.append_log("Log konsol dibersihkan.")
 
-        tk.Button(
+        ctk.CTkButton(
             log_head,
-            text="🧹 Bersihkan",
-            font=("Segoe UI", 8),
-            bg="#21262d",
-            fg="#8b949e",
-            activebackground="#30363d",
-            activeforeground="#ffffff",
-            relief="flat",
-            padx=8,
-            pady=1,
+            text="Bersihkan",
+            font=("Segoe UI", 10, "bold"),
+            fg_color="#1A2230",
+            hover_color="#242F42",
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#9CA3AF",
+            corner_radius=6,
+            height=22,
+            width=76,
             command=clear_log
         ).pack(side=tk.RIGHT)
 
-        log_box_frame = tk.Frame(log_card, bg="#0d1117", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
+        log_box_frame = ctk.CTkFrame(
+            log_inner,
+            fg_color="#0B0E14",
+            corner_radius=8,
+            border_width=1,
+            border_color="#1F2937"
+        )
         log_box_frame.pack(fill=tk.BOTH, expand=True)
 
         self.txt_log = tk.Text(
             log_box_frame,
-            bg="#0d1117",
-            fg="#58a6ff",
-            insertbackground="#58a6ff",
+            bg="#0B0E14",
+            fg="#93C5FD",
+            insertbackground="#3B82F6",
             font=("Consolas", 9),
             wrap=tk.WORD,
             relief="flat",
-            padx=6,
-            pady=6
+            height=6,
+            highlightthickness=0,
+            bd=0,
+            padx=8,
+            pady=5
         )
-        scrollbar = ttk.Scrollbar(log_box_frame, orient="vertical", command=self.txt_log.yview, style="Vertical.TScrollbar")
+        scrollbar = ctk.CTkScrollbar(
+            log_box_frame,
+            orientation="vertical",
+            command=self.txt_log.yview,
+            fg_color="transparent",
+            button_color="#1F2937",
+            button_hover_color="#374151"
+        )
         self.txt_log.configure(yscrollcommand=scrollbar.set)
 
-        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
-        self.txt_log.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y, padx=(0, 4), pady=4)
+        self.txt_log.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0), pady=4)
 
         self._configure_log_tags()
 
+    def _sync_dashboard_mode_cards(self):
+        cur = self.selected_mode.get() if hasattr(self, "selected_mode") else ""
+        if hasattr(self, "_dash_mode_rows"):
+            for val, (card, lbl_t) in self._dash_mode_rows.items():
+                if val == cur:
+                    card.configure(fg_color="#1A2438", border_color="#3B82F6")
+                    lbl_t.configure(text_color="#FFFFFF")
+                else:
+                    card.configure(fg_color="#161C28", border_color="#1F2937")
+                    lbl_t.configure(text_color="#D1D5DB")
+        if hasattr(self, "lbl_dash_mode_desc") and hasattr(self, "_dash_mode_descs_map"):
+            desc_txt = self._dash_mode_descs_map.get(cur, "")
+            max_len = 34 if getattr(self, "is_compact_mode", False) else 72
+            if len(desc_txt) > max_len:
+                desc_txt = desc_txt[:max_len - 3] + "..."
+            self.lbl_dash_mode_desc.configure(text=desc_txt)
+        if hasattr(self, "lbl_compact_mode_hint") and hasattr(self, "_dash_mode_titles"):
+            short_title = self._dash_mode_titles.get(cur, cur)
+            self.lbl_compact_mode_hint.configure(text=f"Mode: {short_title}")
+
     def _configure_log_tags(self):
-        self.txt_log.tag_config("ts", foreground="#6e7681", font=("Consolas", 9))
-        self.txt_log.tag_config("info", foreground="#79c0ff", font=("Consolas", 9))
-        self.txt_log.tag_config("success", foreground="#3fb950", font=("Consolas", 9, "bold"))
-        self.txt_log.tag_config("warning", foreground="#d29922", font=("Consolas", 9, "bold"))
-        self.txt_log.tag_config("danger", foreground="#f85149", font=("Consolas", 9, "bold"))
-        self.txt_log.tag_config("accent", foreground="#a371f7", font=("Consolas", 9))
+        self.txt_log.tag_config("ts", foreground="#6B7280", font=("Consolas", 9))
+        self.txt_log.tag_config("info", foreground="#93C5FD", font=("Consolas", 9))
+        self.txt_log.tag_config("success", foreground="#10B981", font=("Consolas", 9, "bold"))
+        self.txt_log.tag_config("warning", foreground="#F59E0B", font=("Consolas", 9, "bold"))
+        self.txt_log.tag_config("danger", foreground="#EF4444", font=("Consolas", 9, "bold"))
+        self.txt_log.tag_config("accent", foreground="#A78BFA", font=("Consolas", 9))
 
     # =========================================================================
-    # TAB 2: Area Calibration (Select Area)
+    # TAB 2: Area Calibration (Select Area) - Obsidian Dark
     # =========================================================================
     def _build_area_tab(self):
-        _, scroll_inner = self._create_scrollable_container(self.tab_area, bg="#18191c")
-        container = tk.Frame(scroll_inner, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        _, container = self._make_scroll_page(self.tab_area)
 
-        desc = tk.Label(
-            container,
-            text="🎯 Kalibrasi Visual Area: Sesuaikan posisi koordinat Inventory, Storage, dan Merchant\n"
-                 "secara bebas agar makro dapat beroperasi presisi pada resolusi layar apa pun.",
-            font=("Segoe UI", 9),
-            bg="#18191c",
-            fg="#8b949e",
-            justify=tk.LEFT
+        wrap_val = 380 if self.is_compact_mode else 700
+        desc_compact = "🎯 Kalibrasi Visual Area: Sesuaikan posisi Inventory, Storage, dan Merchant agar presisi."
+        desc_normal = (
+            "🎯 Kalibrasi Visual Area: Sesuaikan posisi koordinat Inventory, Storage, dan Merchant "
+            "secara bebas agar makro beroperasi presisi pada resolusi layar apa pun."
         )
-        desc.pack(anchor=tk.W, pady=(0, 10))
+        desc = ctk.CTkLabel(
+            container,
+            text=desc_compact if self.is_compact_mode else desc_normal,
+            font=("Segoe UI", 11),
+            text_color="#9CA3AF",
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=wrap_val
+        )
+        desc.pack(fill=tk.X, pady=(0, 8))
+        self._responsive_labels.append((desc, desc_compact, desc_normal))
 
         # Card 0: Window Positioning Helpers
-        win_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        win_card.pack(fill=tk.X, pady=(0, 10))
-
-        tk.Label(
-            win_card,
-            text="🖥️ POSISI WINDOW GAME & MAKRO",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#d29922"
-        ).pack(anchor=tk.W, pady=(0, 4))
-
-        tk.Label(
-            win_card,
-            text="Posisikan game dan makro agar berdampingan rapi tanpa saling tumpang tindih:",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            fg="#8b949e"
+        _, win_inner, _ = self._make_obsidian_card(
+            container, "🖥️ POSISI WINDOW GAME & MAKRO", title_color="#F59E0B"
+        )
+        ctk.CTkLabel(
+            win_inner,
+            text="Posisikan game dan makro berdampingan rapi tanpa tumpang tindih:",
+            font=("Segoe UI", 11),
+            text_color="#9CA3AF",
+            anchor=tk.W
         ).pack(anchor=tk.W, pady=(0, 8))
 
-        wb_btns = tk.Frame(win_card, bg="#222428")
+        wb_btns = ctk.CTkFrame(win_inner, fg_color="transparent")
         wb_btns.pack(fill=tk.X)
 
-        ModernButton(
-            wb_btns,
-            text="📍 Reset Posisi (0, 0)",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=30,
-            command=self.zeroin_game_window
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            wb_btns,
-            text="🧲 Tempel ke Game",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=30,
-            command=self.snap_macro_beside_game
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            wb_btns,
-            text="🔍 Deteksi Game",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            btn_bg="#30363d",
-            hover_bg="#3e4451",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=30,
-            command=self.check_game_window
-        ).pack(side=tk.LEFT)
+        self._make_obsidian_btn(
+            wb_btns, "📍 Reset Posisi (0, 0)", command=self.zeroin_game_window, variant="primary", height=32
+        ).pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
+        self._make_obsidian_btn(
+            wb_btns, "🧲 Tempel ke Game", command=self.snap_macro_beside_game, variant="success", height=32
+        ).pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
+        self._make_obsidian_btn(
+            wb_btns, "🔍 Deteksi Game", command=self.check_game_window, variant="secondary", height=32
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
         # Card 1: Inventory Area Box
-        inv_box = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        inv_box.pack(fill=tk.X, pady=(0, 10))
-
-        tk.Label(
-            inv_box,
-            text="🎒 AREA INVENTORY (TAS 24 SLOT - 6x4)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 6))
-
-        inv_row = tk.Frame(inv_box, bg="#222428")
+        _, inv_inner, _ = self._make_obsidian_card(
+            container, "🎒 AREA INVENTORY (TAS 24 SLOT • 6x4)", title_color="#60A5FA"
+        )
+        inv_row = ctk.CTkFrame(inv_inner, fg_color="transparent")
         inv_row.pack(fill=tk.X)
 
         inv_cfg = self.config.get("inventory")
-        self.lbl_inv_coords = tk.Label(
-            inv_row,
+        inv_box_pill = ctk.CTkFrame(inv_row, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        inv_box_pill.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
+        self.lbl_inv_coords = ctk.CTkLabel(
+            inv_box_pill,
             text=f"X=[{inv_cfg.get('x1', 537)}..{inv_cfg.get('x2', 758)}], Y=[{inv_cfg.get('y1', 280)}..{inv_cfg.get('y2', 430)}]\n"
                  f"Grid: {inv_cfg.get('cols', 6)}x{inv_cfg.get('rows', 4)} ({inv_cfg.get('cols', 6) * inv_cfg.get('rows', 4)} slot)",
-            font=("Consolas", 9),
-            bg="#161b22",
-            fg="#79c0ff",
-            padx=8,
-            pady=4,
-            relief="solid",
-            bd=1,
+            font=("Consolas", 11),
+            text_color="#93C5FD",
             justify=tk.LEFT,
             anchor=tk.W
         )
-        self.lbl_inv_coords.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
+        self.lbl_inv_coords.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
 
-        ModernButton(
+        self._make_obsidian_btn(
             inv_row,
-            text="🎯 Kalibrasi Area",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=34,
-            command=lambda: self.launch_area_selector("Inventory (24 Slot)", 6, 4, "inventory")
+            "🎯 Kalibrasi Area",
+            command=lambda: self.launch_area_selector("Inventory (24 Slot)", 6, 4, "inventory"),
+            variant="primary",
+            height=36,
+            width=140
         ).pack(side=tk.RIGHT)
 
         # Card 2: Storage Area Box
-        store_box = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        store_box.pack(fill=tk.X, pady=(0, 10))
-
-        tk.Label(
-            store_box,
-            text="🏛️ AREA STORAGE (GUDANG 120 SLOT - 10x12)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 6))
-
-        store_row = tk.Frame(store_box, bg="#222428")
+        _, store_inner, _ = self._make_obsidian_card(
+            container, "🏛️ AREA STORAGE (GUDANG 120 SLOT • 10x12)", title_color="#60A5FA"
+        )
+        store_row = ctk.CTkFrame(store_inner, fg_color="transparent")
         store_row.pack(fill=tk.X)
 
         store_cfg = self.config.get("storage")
-        self.lbl_store_coords = tk.Label(
-            store_row,
+        store_box_pill = ctk.CTkFrame(store_row, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        store_box_pill.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
+        self.lbl_store_coords = ctk.CTkLabel(
+            store_box_pill,
             text=f"X=[{store_cfg.get('x1', 55)}..{store_cfg.get('x2', 467)}], Y=[{store_cfg.get('y1', 233)}..{store_cfg.get('y2', 691)}]\n"
                  f"Grid: {store_cfg.get('cols', 10)}x{store_cfg.get('rows', 12)} ({store_cfg.get('cols', 10) * store_cfg.get('rows', 12)} slot)",
-            font=("Consolas", 9),
-            bg="#161b22",
-            fg="#79c0ff",
-            padx=8,
-            pady=4,
-            relief="solid",
-            bd=1,
+            font=("Consolas", 11),
+            text_color="#93C5FD",
             justify=tk.LEFT,
             anchor=tk.W
         )
-        self.lbl_store_coords.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
+        self.lbl_store_coords.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
 
-        ModernButton(
+        self._make_obsidian_btn(
             store_row,
-            text="🎯 Kalibrasi Area",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=34,
-            command=lambda: self.launch_area_selector("Storage (120 Slot)", 10, 12, "storage")
+            "🎯 Kalibrasi Area",
+            command=lambda: self.launch_area_selector("Storage (120 Slot)", 10, 12, "storage"),
+            variant="primary",
+            height=36,
+            width=140
         ).pack(side=tk.RIGHT)
 
         # Card 3: Merchant Area Box
-        merch_box = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        merch_box.pack(fill=tk.X, pady=(0, 10))
-
-        tk.Label(
-            merch_box,
-            text="🏪 AREA TOKO NPC MERCHANT (DROP JUAL)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 6))
-
-        merch_row = tk.Frame(merch_box, bg="#222428")
+        _, merch_inner, _ = self._make_obsidian_card(
+            container, "🏪 AREA TOKO NPC MERCHANT (DROP JUAL)", title_color="#60A5FA"
+        )
+        merch_row = ctk.CTkFrame(merch_inner, fg_color="transparent")
         merch_row.pack(fill=tk.X)
 
         merch_cfg = self.config.get("merchant")
-        self.lbl_merch_coords = tk.Label(
-            merch_row,
+        merch_box_pill = ctk.CTkFrame(merch_row, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        merch_box_pill.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
+        self.lbl_merch_coords = ctk.CTkLabel(
+            merch_box_pill,
             text=f"Drop: X=[{merch_cfg.get('x1', 360)}..{merch_cfg.get('x2', 650)}]\n"
                  f"      Y=[{merch_cfg.get('y1', 250)}..{merch_cfg.get('y2', 650)}]",
-            font=("Consolas", 9),
-            bg="#161b22",
-            fg="#79c0ff",
-            padx=8,
-            pady=4,
-            relief="solid",
-            bd=1,
+            font=("Consolas", 11),
+            text_color="#93C5FD",
             justify=tk.LEFT,
             anchor=tk.W
         )
-        self.lbl_merch_coords.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
+        self.lbl_merch_coords.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
 
-        ModernButton(
+        self._make_obsidian_btn(
             merch_row,
-            text="🎯 Kalibrasi Area",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=34,
-            command=lambda: self.launch_area_selector("Toko Merchant (Drop Area)", 1, 1, "merchant")
+            "🎯 Kalibrasi Area",
+            command=lambda: self.launch_area_selector("Toko Merchant (Drop Area)", 1, 1, "merchant"),
+            variant="primary",
+            height=36,
+            width=140
         ).pack(side=tk.RIGHT)
 
     def launch_area_selector(self, section_title: str, cols: int, rows: int, config_key: str):
@@ -1736,11 +2071,11 @@ class FarmerGUI(tk.Tk):
             self.config.save()
 
             if config_key == "inventory":
-                self.lbl_inv_coords.config(text=f"X=[{x1}..{x2}], Y=[{y1}..{y2}]\nGrid: {cols}x{rows} ({cols * rows} slot)")
+                self.lbl_inv_coords.configure(text=f"X=[{x1}..{x2}], Y=[{y1}..{y2}]\nGrid: {cols}x{rows} ({cols * rows} slot)")
             elif config_key == "storage":
-                self.lbl_store_coords.config(text=f"X=[{x1}..{x2}], Y=[{y1}..{y2}]\nGrid: {cols}x{rows} ({cols * rows} slot)")
+                self.lbl_store_coords.configure(text=f"X=[{x1}..{x2}], Y=[{y1}..{y2}]\nGrid: {cols}x{rows} ({cols * rows} slot)")
             elif config_key == "merchant":
-                self.lbl_merch_coords.config(text=f"Drop: X=[{x1}..{x2}]\n      Y=[{y1}..{y2}]")
+                self.lbl_merch_coords.configure(text=f"Drop: X=[{x1}..{x2}]\n      Y=[{y1}..{y2}]")
 
             self.append_log(f"Area {section_title} berhasil diperbarui: [{x1},{y1}] s/d [{x2},{y2}].")
             self.show_toast(f"✓ Area {section_title} berhasil disimpan!", level="success")
@@ -1748,92 +2083,84 @@ class FarmerGUI(tk.Tk):
         AreaSelectorWindow(self, section_title, cols, rows, client_img, on_saved)
 
     # =========================================================================
-    # TAB 3: Visual Slot Inspector
+    # TAB 3: Visual Slot Inspector - Obsidian Dark
     # =========================================================================
     def _build_inspector_tab(self):
-        container = tk.Frame(self.tab_inspector, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        container = ctk.CTkFrame(self.tab_inspector, fg_color="transparent")
+        container.pack(fill=tk.BOTH, expand=True, padx=10, pady=8)
 
         # Control & Sensitivity Card
-        top_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        top_card.pack(fill=tk.X, pady=(0, 10))
+        _, top_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
 
-        top_row = tk.Frame(top_card, bg="#222428")
+        top_row = ctk.CTkFrame(top_inner, fg_color="transparent")
         top_row.pack(fill=tk.X, pady=(0, 8))
 
-        ModernButton(
-            top_row,
-            text="🔍 Pindai Status Slot",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=34,
-            command=self.run_slot_scan_inspector
-        ).pack(side=tk.LEFT, padx=(0, 12))
+        self._make_obsidian_btn(
+            top_row, "🔍 Pindai Status Slot", command=self.run_slot_scan_inspector, variant="success", height=34, width=165
+        ).pack(side=tk.LEFT, padx=(0, 10))
 
-        self.lbl_scan_summary = tk.Label(
+        self.lbl_scan_summary = ctk.CTkLabel(
             top_row,
             text="Klik tombol untuk memeriksa status slot Tas (24) dan Gudang (120).",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            fg="#e1e2e6"
+            font=("Segoe UI", 11),
+            text_color="#D1D5DB",
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=260 if self.is_compact_mode else 540
         )
         self.lbl_scan_summary.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        thresh_frame = tk.Frame(top_card, bg="#161b22", padx=10, pady=6, highlightthickness=1, highlightbackground="#2b2d31", bd=0, relief="flat")
+        thresh_frame = ctk.CTkFrame(top_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
         thresh_frame.pack(fill=tk.X)
+        thresh_pad = ctk.CTkFrame(thresh_frame, fg_color="transparent")
+        thresh_pad.pack(fill=tk.X, padx=10, pady=7)
 
-        tk.Label(
-            thresh_frame,
-            text="Sensitivitas Deteksi Slot Kosong (Threshold StdDev):",
-            font=("Segoe UI", 9),
-            bg="#161b22",
-            fg="#c9d1d9"
-        ).pack(side=tk.LEFT, padx=(0, 10))
+        ctk.CTkLabel(
+            thresh_pad,
+            text="Sensitivitas Deteksi Kosong (StdDev):",
+            font=("Segoe UI", 11),
+            text_color="#D1D5DB"
+        ).pack(side=tk.LEFT, padx=(0, 8))
 
         cur_thresh = self.config.get("rules", "empty_slot_threshold", 18.0)
-        self.thresh_entry = tk.Entry(
-            thresh_frame,
-            width=8,
-            bg="#0d1117",
-            fg="#79c0ff",
-            insertbackground="#58a6ff",
-            highlightthickness=1,
-            highlightbackground="#30363d",
-            bd=0,
-            relief="flat",
-            font=("Consolas", 10)
-        )
+        self.thresh_entry = self._make_obsidian_entry(thresh_pad, width=70)
         self.thresh_entry.insert(0, str(cur_thresh))
-        self.thresh_entry.pack(side=tk.LEFT, padx=(0, 10))
+        self.thresh_entry.pack(side=tk.LEFT, padx=(0, 8))
 
-        ModernButton(
-            thresh_frame,
-            text="💾 Simpan Sensitivitas",
-            font=("Segoe UI", 8, "bold"),
-            bg="#161b22",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            fg="#58a6ff",
-            corner_radius=6,
-            height=28,
-            command=self.save_empty_threshold
+        self._make_obsidian_btn(
+            thresh_pad, "💾 Simpan", command=self.save_empty_threshold, variant="secondary", height=28, width=90
         ).pack(side=tk.LEFT)
 
-        # Notebook preview container card
-        grid_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=8, pady=8)
-        grid_card.pack(fill=tk.BOTH, expand=True)
+        # Obsidian CTkTabview Preview Card
+        _, grid_inner, _ = self._make_obsidian_card(container, padx=8, pady=8, fill=tk.BOTH, expand=True, bottom_pad=0)
 
-        sub_nb = ttk.Notebook(grid_card)
-        sub_nb.pack(fill=tk.BOTH, expand=True)
+        insp_tabs = ctk.CTkTabview(
+            grid_inner,
+            fg_color="#0E121A",
+            border_width=1,
+            border_color="#1F2937",
+            corner_radius=8,
+            segmented_button_fg_color="#0B0E14",
+            segmented_button_selected_color="#3B82F6",
+            segmented_button_selected_hover_color="#2563EB",
+            segmented_button_unselected_color="#131822",
+            segmented_button_unselected_hover_color="#1A2230",
+            text_color="#F3F4F6"
+        )
+        insp_tabs.pack(fill=tk.BOTH, expand=True)
 
-        self.frame_inv_grid = tk.Frame(sub_nb, bg="#161b22", padx=10, pady=10)
-        sub_nb.add(self.frame_inv_grid, text=" 🎒 Peta Slot Inventaris Tas (24 Slot) ")
+        t_inv = insp_tabs.add("🎒 Tas (24 Slot)")
+        t_store = insp_tabs.add("🏛️ Gudang (120 Slot)")
 
-        self.frame_store_grid = tk.Frame(sub_nb, bg="#161b22", padx=10, pady=10)
-        sub_nb.add(self.frame_store_grid, text=" 🏛️ Peta Slot Gudang Storage (120 Slot) ")
+        inv_scroll = ctk.CTkScrollableFrame(t_inv, fg_color="#0E121A", scrollbar_button_color="#1F2937", scrollbar_button_hover_color="#374151")
+        inv_scroll.pack(fill=tk.BOTH, expand=True)
+        self.frame_inv_grid = tk.Frame(inv_scroll, bg="#0E121A", padx=6, pady=6)
+        self.frame_inv_grid.pack(anchor=tk.CENTER)
+
+        store_scroll = ctk.CTkScrollableFrame(t_store, fg_color="#0E121A", scrollbar_button_color="#1F2937", scrollbar_button_hover_color="#374151")
+        store_scroll.pack(fill=tk.BOTH, expand=True)
+        self.frame_store_grid = tk.Frame(store_scroll, bg="#0E121A", padx=6, pady=6)
+        self.frame_store_grid.pack(anchor=tk.CENTER)
 
     def save_empty_threshold(self):
         try:
@@ -1857,53 +2184,58 @@ class FarmerGUI(tk.Tk):
         store_empty = sum(1 for s in store_slots if s["is_empty"])
         store_filled = len(store_slots) - store_empty
 
-        self.lbl_scan_summary.config(
-            text=f"🟢 Tas: {inv_empty} Kosong, {inv_filled} Berisi (Total {len(inv_slots)}) | "
-                 f"Gudang: {store_empty} Kosong, {store_filled} Berisi (Total {len(store_slots)})",
-            fg="#3fb950"
+        self.lbl_scan_summary.configure(
+            text=f"🟢 Tas: {inv_empty} Kosong, {inv_filled} Berisi ({len(inv_slots)})  |  "
+                 f"Gudang: {store_empty} Kosong, {store_filled} Berisi ({len(store_slots)})",
+            text_color="#10B981"
         )
 
-        # Render Inventory Grid (6 cols x 8 rows)
+        # Render Inventory Grid (6 cols x 4 rows)
         for w in self.frame_inv_grid.winfo_children():
             w.destroy()
 
-        inv_cols = self.config.get("inventory", "cols", 6)
         for s in inv_slots:
             c = s["col"]
             r = s["row"]
-            bg_col = "#238636" if s["is_empty"] else "#da3633"
+            bg_col = "#0D2F26" if s["is_empty"] else "#45121B"
+            border_col = "#10B981" if s["is_empty"] else "#EF4444"
+            fg_col = "#6EE7B7" if s["is_empty"] else "#FCA5A5"
             txt_status = "KOSONG" if s["is_empty"] else "BERISI"
 
-            cell = tk.Frame(self.frame_inv_grid, bg=bg_col, width=54, height=42, padx=2, pady=2, relief="ridge", bd=1)
+            cell = tk.Frame(
+                self.frame_inv_grid, bg=bg_col, width=54, height=40,
+                highlightthickness=1, highlightbackground=border_col, bd=0
+            )
             cell.grid(row=r, column=c, padx=3, pady=3)
             cell.pack_propagate(False)
 
-            tk.Label(cell, text=f"#{s['index']}", font=("Segoe UI", 8, "bold"), bg=bg_col, fg="#ffffff").pack()
-            tk.Label(cell, text=txt_status, font=("Segoe UI", 7), bg=bg_col, fg="#ffffff").pack()
+            tk.Label(cell, text=f"#{s['index']}", font=("Consolas", 8, "bold"), bg=bg_col, fg="#F3F4F6").pack(pady=(3, 0))
+            tk.Label(cell, text=txt_status, font=("Segoe UI", 7, "bold"), bg=bg_col, fg=fg_col).pack()
 
         # Render Storage Grid (10 cols x 12 rows = 120 slots)
         for w in self.frame_store_grid.winfo_children():
             w.destroy()
 
-        store_cols = self.config.get("storage", "cols", 10)
         for s in store_slots:
             c = s["col"]
             r = s["row"]
-            bg_col = "#238636" if s["is_empty"] else "#da3633"
+            bg_col = "#0D2F26" if s["is_empty"] else "#45121B"
+            border_col = "#10B981" if s["is_empty"] else "#EF4444"
 
-            cell = tk.Frame(self.frame_store_grid, bg=bg_col, width=38, height=32, padx=1, pady=1, relief="ridge", bd=1)
+            cell = tk.Frame(
+                self.frame_store_grid, bg=bg_col, width=38, height=30,
+                highlightthickness=1, highlightbackground=border_col, bd=0
+            )
             cell.grid(row=r, column=c, padx=2, pady=2)
             cell.pack_propagate(False)
 
-            tk.Label(cell, text=f"#{s['index']}", font=("Segoe UI", 7, "bold"), bg=bg_col, fg="#ffffff").pack()
+            tk.Label(cell, text=f"#{s['index']}", font=("Consolas", 7, "bold"), bg=bg_col, fg="#F3F4F6").pack(expand=True)
 
     # =========================================================================
-    # TAB 4: Blacklist Gudang (Item Ditinggalkan di Tas)
+    # TAB 4: Blacklist Gudang (Item Ditinggalkan di Tas) - Obsidian Dark
     # =========================================================================
     def _build_storage_whitelist_tab(self):
-        _, scroll_inner = self._create_scrollable_container(self.tab_storage_whitelist, bg="#18191c")
-        container = tk.Frame(scroll_inner, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        _, container = self._make_scroll_page(self.tab_storage_whitelist)
 
         wrap_val = 380 if self.is_compact_mode else 720
         desc_compact = (
@@ -1917,19 +2249,18 @@ class FarmerGUI(tk.Tk):
             "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan langsung dipindahkan ke slot kosong di gudang."
         )
 
-        rule_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=10)
-        rule_card.pack(fill=tk.X, pady=(0, 10))
+        _, rule_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
 
-        desc = tk.Label(
-            rule_card,
+        desc = ctk.CTkLabel(
+            rule_inner,
             text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 9),
-            bg="#222428",
-            fg="#8b949e",
+            font=("Segoe UI", 11),
+            text_color="#9CA3AF",
+            anchor=tk.W,
             justify=tk.LEFT,
             wraplength=wrap_val
         )
-        desc.pack(anchor=tk.W, pady=(0, 6))
+        desc.pack(fill=tk.X, pady=(0, 8))
         self._responsive_labels.append((desc, desc_compact, desc_normal))
 
         self.var_storage_blacklist_enabled = tk.BooleanVar(
@@ -1938,149 +2269,91 @@ class FarmerGUI(tk.Tk):
         cb1_compact = "Aktifkan Blacklist Gudang (Jangan simpan item blacklist)"
         cb1_normal = "Aktifkan Blacklist Gudang (Jangan pindahkan item yang cocok dengan Ikon Blacklist)"
 
-        sw_row1 = tk.Frame(rule_card, bg="#222428")
-        sw_row1.pack(fill=tk.X, pady=(2, 2))
-        self.sw_storage_bl = ModernSwitch(sw_row1, variable=self.var_storage_blacklist_enabled, command=self._on_toggle_storage_blacklist)
-        self.sw_storage_bl.pack(side=tk.LEFT, padx=(0, 10))
-        lbl_cb1 = tk.Label(
+        sw_row1 = ctk.CTkFrame(rule_inner, fg_color="transparent")
+        sw_row1.pack(fill=tk.X, pady=(2, 0))
+        self.sw_storage_bl = self._make_obsidian_switch(
+            sw_row1, variable=self.var_storage_blacklist_enabled, text="", command=self._on_toggle_storage_blacklist
+        )
+        self.sw_storage_bl.configure(width=44)
+        self.sw_storage_bl.pack(side=tk.LEFT, padx=(0, 6))
+        lbl_cb1 = ctk.CTkLabel(
             sw_row1,
             text=cb1_compact if self.is_compact_mode else cb1_normal,
-            bg="#222428",
-            fg="#e1e2e6",
-            font=("Segoe UI", 9, "bold"),
+            text_color="#F3F4F6",
+            font=("Segoe UI", 11, "bold"),
+            anchor=tk.W,
             justify=tk.LEFT,
             wraplength=wrap_val
         )
-        lbl_cb1.pack(side=tk.LEFT, fill=tk.X)
+        lbl_cb1.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._responsive_labels.append((lbl_cb1, cb1_compact, cb1_normal))
 
         # Filter Pop-up Penutup Storage Card (Issue #6)
-        self.box_popup_frame = tk.Frame(
-            container,
-            bg="#222428",
-            highlightthickness=1,
-            highlightbackground="#30363d",
-            bd=0,
-            relief="flat",
-            padx=14,
-            pady=12
+        self.box_popup_frame, pop_inner, self.lbl_popup_card_title = self._make_obsidian_card(
+            container, "🛡️ FILTER POP-UP PENUTUP STORAGE", title_color="#F59E0B", bottom_pad=8
         )
-        self.box_popup_frame.pack(fill=tk.X, pady=(0, 10))
-
-        self.lbl_popup_card_title = tk.Label(
-            self.box_popup_frame,
-            text="🛡️ FILTER POP-UP PENUTUP STORAGE",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#d29922"
-        )
-        self.lbl_popup_card_title.pack(anchor=tk.W, pady=(0, 6))
 
         self.var_auto_dismiss_popup = tk.BooleanVar(value=self.config.get("storage_popup", "auto_dismiss", True))
         cb2_compact = "🛡️ Tutup otomatis popup yang terdeteksi sebelum proses Storage"
         cb2_normal = "🛡️ Tutup Otomatis Popup yang terdeteksi sebelum proses Storage (Klik judul popup -> Esc 1x)"
 
-        sw_row2 = tk.Frame(self.box_popup_frame, bg="#222428")
+        sw_row2 = ctk.CTkFrame(pop_inner, fg_color="transparent")
         sw_row2.pack(fill=tk.X, pady=(0, 8))
-        self.sw_auto_dismiss = ModernSwitch(sw_row2, variable=self.var_auto_dismiss_popup, command=self._on_toggle_auto_dismiss_popup)
-        self.sw_auto_dismiss.pack(side=tk.LEFT, padx=(0, 10))
-        lbl_cb2 = tk.Label(
+        self.sw_auto_dismiss = self._make_obsidian_switch(
+            sw_row2, variable=self.var_auto_dismiss_popup, text="", command=self._on_toggle_auto_dismiss_popup
+        )
+        self.sw_auto_dismiss.configure(width=44)
+        self.sw_auto_dismiss.pack(side=tk.LEFT, padx=(0, 6))
+        lbl_cb2 = ctk.CTkLabel(
             sw_row2,
             text=cb2_compact if self.is_compact_mode else cb2_normal,
-            bg="#222428",
-            fg="#e1e2e6",
-            font=("Segoe UI", 9),
+            text_color="#D1D5DB",
+            font=("Segoe UI", 11),
+            anchor=tk.W,
             justify=tk.LEFT,
             wraplength=wrap_val
         )
-        lbl_cb2.pack(side=tk.LEFT, fill=tk.X)
+        lbl_cb2.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._responsive_labels.append((lbl_cb2, cb2_compact, cb2_normal))
 
-        pop_btn_bar = tk.Frame(self.box_popup_frame, bg="#222428")
-        pop_btn_bar.pack(fill=tk.X, pady=(0, 6))
+        pop_btn_bar = ctk.CTkFrame(pop_inner, fg_color="transparent")
+        pop_btn_bar.pack(fill=tk.X, pady=(0, 8))
 
-        ModernButton(
-            pop_btn_bar,
-            text="✂️ Tangkap Judul Popup",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#d29922",
-            hover_bg="#e3b341",
-            fg="#0d1117",
-            corner_radius=6,
-            height=30,
-            command=self.crop_popup_header_dialog
+        self._make_obsidian_btn(
+            pop_btn_bar, "✂️ Tangkap Judul Popup", command=self.crop_popup_header_dialog, variant="warning", height=30
         ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            pop_btn_bar,
-            text="🔄 Refresh",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=30,
-            command=self.refresh_storage_popup_view
+        self._make_obsidian_btn(
+            pop_btn_bar, "🔄 Refresh", command=self.refresh_storage_popup_view, variant="secondary", height=30, bold=False
         ).pack(side=tk.LEFT)
 
-        self.storage_popup_frame = tk.Frame(self.box_popup_frame, bg="#0d1117", highlightthickness=1, highlightbackground="#2b2d31", bd=0, relief="flat")
+        self.storage_popup_frame = ctk.CTkFrame(
+            pop_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
         self.storage_popup_frame.pack(fill=tk.X)
 
         self.refresh_storage_popup_view()
 
         # Blacklist Gudang Box (Full Width)
-        self.box_storage_frame = tk.Frame(
-            container,
-            bg="#222428",
-            highlightthickness=1,
-            highlightbackground="#30363d",
-            bd=0,
-            relief="flat",
-            padx=14,
-            pady=12
+        self.box_storage_frame, bl_inner, self.lbl_storage_card_title = self._make_obsidian_card(
+            container, "🚫 Daftar Blacklist Simpan Gudang (Item Ditinggal di Tas)",
+            title_color="#EF4444", fill=tk.BOTH, expand=True, bottom_pad=4
         )
-        self.box_storage_frame.pack(fill=tk.BOTH, expand=True)
 
-        self.lbl_storage_card_title = tk.Label(
-            self.box_storage_frame,
-            text="🚫 Daftar Blacklist Simpan Gudang (Item Ditinggal di Tas)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#f85149"
-        )
-        self.lbl_storage_card_title.pack(anchor=tk.W, pady=(0, 8))
-
-        btn_bar = tk.Frame(self.box_storage_frame, bg="#222428")
+        btn_bar = ctk.CTkFrame(bl_inner, fg_color="transparent")
         btn_bar.pack(fill=tk.X, pady=(0, 8))
 
-        ModernButton(
-            btn_bar,
-            text="✂️ Tangkap Ikon Tas",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=30,
-            command=lambda: self.crop_icon_dialog(target="storage_blacklist")
+        self._make_obsidian_btn(
+            btn_bar, "✂️ Tangkap Ikon Tas",
+            command=lambda: self.crop_icon_dialog(target="storage_blacklist"),
+            variant="primary", height=30
         ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            btn_bar,
-            text="🔄 Refresh",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=30,
-            command=self.refresh_storage_blacklist_view
+        self._make_obsidian_btn(
+            btn_bar, "🔄 Refresh", command=self.refresh_storage_blacklist_view, variant="secondary", height=30, bold=False
         ).pack(side=tk.LEFT)
 
-        self.storage_blacklist_frame = tk.Frame(self.box_storage_frame, bg="#0d1117", highlightthickness=1, highlightbackground="#2b2d31", bd=0, relief="flat")
+        self.storage_blacklist_frame = ctk.CTkFrame(
+            bl_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
         self.storage_blacklist_frame.pack(fill=tk.BOTH, expand=True)
 
         self.refresh_storage_blacklist_view()
@@ -2104,24 +2377,23 @@ class FarmerGUI(tk.Tk):
 
             crop = client_img.crop((x1, y1, x2, y2))
 
-            dlg = tk.Toplevel(self)
+            dlg = ctk.CTkToplevel(self)
             dlg.title("Nama / Jenis Popup")
-            dlg.geometry("380x160")
-            dlg.configure(bg="#222428")
+            dlg.geometry("390x170")
+            dlg.configure(fg_color="#131822")
             dlg.resizable(False, False)
             self._enable_dark_title_bar(dlg)
 
-            tk.Label(
+            ctk.CTkLabel(
                 dlg,
                 text="Beri nama untuk popup ini (misal: Notice, Quiz, Raffle):",
-                bg="#222428",
-                fg="#e1e2e6",
-                font=("Segoe UI", 9)
-            ).pack(padx=14, pady=(16, 6), anchor=tk.W)
+                text_color="#F3F4F6",
+                font=("Segoe UI", 11)
+            ).pack(padx=16, pady=(16, 6), anchor=tk.W)
 
-            e_name = tk.Entry(dlg, bg="#161b22", fg="#e1e2e6", insertbackground="#ffffff", width=26, font=("Segoe UI", 10))
+            e_name = self._make_obsidian_entry(dlg, width=356, font_color="#F3F4F6", mono=False)
             e_name.insert(0, "Notice")
-            e_name.pack(padx=14, pady=4, anchor=tk.W)
+            e_name.pack(padx=16, pady=4, anchor=tk.W)
             e_name.focus_set()
 
             def do_save_popup():
@@ -2133,10 +2405,10 @@ class FarmerGUI(tk.Tk):
                 self.append_log(f"🛡️ Filter popup '{dest_path.name}' berhasil ditambahkan ke daftar.")
                 self.show_toast(f"✓ Popup '{dest_path.name}' berhasil ditambahkan!", level="success")
 
-            btn_box = tk.Frame(dlg, bg="#222428")
-            btn_box.pack(padx=14, pady=12, fill=tk.X)
-            tk.Button(btn_box, text="Simpan", bg="#238636", fg="#ffffff", font=("Segoe UI", 9, "bold"), padx=12, pady=4, relief="flat", command=do_save_popup).pack(side=tk.LEFT, padx=(0, 6))
-            tk.Button(btn_box, text="Batal", bg="#30363d", fg="#c9d1d9", font=("Segoe UI", 9), padx=10, pady=4, relief="flat", command=dlg.destroy).pack(side=tk.LEFT)
+            btn_box = ctk.CTkFrame(dlg, fg_color="transparent")
+            btn_box.pack(padx=16, pady=12, fill=tk.X)
+            self._make_obsidian_btn(btn_box, "Simpan", command=do_save_popup, variant="success", height=30, width=90).pack(side=tk.LEFT, padx=(0, 8))
+            self._make_obsidian_btn(btn_box, "Batal", command=dlg.destroy, variant="secondary", height=30, width=80, bold=False).pack(side=tk.LEFT)
 
         AreaSelectorWindow(self, "Pilih Judul Popup Storage", 1, 1, client_img, on_saved)
 
@@ -2151,34 +2423,33 @@ class FarmerGUI(tk.Tk):
         popups = sorted(list(pop_dir.glob("*.png")) + list(pop_dir.glob("*.jpg")), key=lambda p: p.name.lower())
 
         if hasattr(self, 'lbl_popup_card_title'):
-            self.lbl_popup_card_title.config(text=f"🛡️ FILTER POP-UP PENUTUP STORAGE ({len(popups)} POP-UP)")
+            self.lbl_popup_card_title.configure(text=f"🛡️ FILTER POP-UP PENUTUP STORAGE ({len(popups)} POP-UP)")
 
         if not popups:
-            empty_lbl = tk.Label(
+            ctk.CTkLabel(
                 self.storage_popup_frame,
-                text="Belum ada filter popup terdaftar. Klik 'Potong Judul Popup dari Layar' untuk menambahkan (Notice, Quiz, dsb).",
-                bg="#161b22",
-                fg="#8b949e",
-                pady=15
-            )
-            empty_lbl.pack()
+                text="Belum ada filter popup terdaftar. Klik 'Tangkap Judul Popup' untuk menambahkan (Notice, Quiz, dsb).",
+                text_color="#9CA3AF",
+                font=("Segoe UI", 11),
+                wraplength=360 if self.is_compact_mode else 620
+            ).pack(pady=14, padx=10)
             return
 
-        canvas = tk.Canvas(self.storage_popup_frame, bg="#161b22", highlightthickness=0, height=85)
-        scroll = tk.Scrollbar(self.storage_popup_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = tk.Frame(canvas, bg="#161b22")
-
-        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scroll.set)
-
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        list_scroll = ctk.CTkScrollableFrame(
+            self.storage_popup_frame,
+            fg_color="transparent",
+            height=96,
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
+        )
+        list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         self._popup_images = []
         for p in popups:
-            row = tk.Frame(scrollable_frame, bg="#21262d", pady=2, padx=6)
-            row.pack(fill=tk.X, padx=6, pady=2)
+            row = ctk.CTkFrame(list_scroll, fg_color="#161C28", corner_radius=7, border_width=1, border_color="#1F2937")
+            row.pack(fill=tk.X, padx=4, pady=2)
+            rpad = ctk.CTkFrame(row, fg_color="transparent")
+            rpad.pack(fill=tk.X, padx=8, pady=5)
 
             try:
                 pil_img = Image.open(p)
@@ -2186,31 +2457,22 @@ class FarmerGUI(tk.Tk):
                 ratio = min(60 / w, 24 / h, 1.0)
                 disp_w = max(10, int(w * ratio))
                 disp_h = max(10, int(h * ratio))
-                pil_img = pil_img.resize((disp_w, disp_h), Image.Resampling.NEAREST)
-                tk_img = ImageTk.PhotoImage(pil_img)
-                self._popup_images.append(tk_img)
-
-                img_lbl = tk.Label(row, image=tk_img, bg="#21262d")
-                img_lbl.pack(side=tk.LEFT, padx=(0, 8))
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(disp_w, disp_h))
+                self._popup_images.append(ctk_img)
+                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 8))
             except Exception:
                 pass
 
-            name_lbl = tk.Label(row, text=p.stem, font=("Segoe UI", 9, "bold"), bg="#21262d", fg="#e1e2e6")
-            name_lbl.pack(side=tk.LEFT)
+            ctk.CTkLabel(rpad, text=p.stem, font=("Segoe UI", 11, "bold"), text_color="#F3F4F6").pack(side=tk.LEFT)
+            ctk.CTkLabel(
+                rpad, text="Auto-Close", font=("Consolas", 9, "bold"),
+                fg_color="#3B2F12", text_color="#F59E0B", corner_radius=5, height=20, padx=6
+            ).pack(side=tk.LEFT, padx=(8, 0))
 
-            badge = tk.Label(row, text=" [Auto-Close] ", font=("Segoe UI", 7, "bold"), bg="#d29922", fg="#0d1117", padx=4, pady=1)
-            badge.pack(side=tk.LEFT, padx=(8, 0))
-
-            del_btn = tk.Button(
-                row,
-                text="Hapus",
-                font=("Segoe UI", 8),
-                bg="#30363d",
-                fg="#e1e2e6",
-                relief="flat",
-                command=lambda path=p: self.delete_storage_popup_template(path)
-            )
-            del_btn.pack(side=tk.RIGHT)
+            self._make_obsidian_btn(
+                rpad, "Hapus", command=lambda path=p: self.delete_storage_popup_template(path),
+                variant="secondary", height=24, width=60, font_size=10, bold=False
+            ).pack(side=tk.RIGHT)
 
     def delete_storage_popup_template(self, path: Path):
         if messagebox.askyesno("Konfirmasi", f"Hapus template popup '{path.name}' dari Filter Popup Storage?"):
@@ -2243,61 +2505,51 @@ class FarmerGUI(tk.Tk):
         icons = sorted(list(bl_dir.glob("*.png")) + list(bl_dir.glob("*.jpg")), key=lambda p: p.name.lower())
 
         if hasattr(self, 'lbl_storage_card_title'):
-            self.lbl_storage_card_title.config(text=f"🚫 Daftar Blacklist Simpan Gudang ({len(icons)} Item)")
+            self.lbl_storage_card_title.configure(text=f"🚫 Daftar Blacklist Simpan Gudang ({len(icons)} Item)")
 
         if not icons:
-            empty_lbl = tk.Label(
+            ctk.CTkLabel(
                 self.storage_blacklist_frame,
                 text="Belum ada item dalam Blacklist Gudang.\nItem di sini tidak akan dipindahkan ke gudang (tetap di tas).",
-                bg="#161b22",
-                fg="#8b949e",
-                pady=30
-            )
-            empty_lbl.pack()
+                text_color="#9CA3AF",
+                font=("Segoe UI", 11)
+            ).pack(pady=30, padx=10)
             return
 
-        canvas = tk.Canvas(self.storage_blacklist_frame, bg="#161b22", highlightthickness=0)
-        scroll = tk.Scrollbar(self.storage_blacklist_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = tk.Frame(canvas, bg="#161b22")
-
-        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scroll.set)
-
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        list_scroll = ctk.CTkScrollableFrame(
+            self.storage_blacklist_frame,
+            fg_color="transparent",
+            height=220,
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
+        )
+        list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         self._storage_bl_images = []
         for p in icons:
-            row = tk.Frame(scrollable_frame, bg="#21262d", pady=3, padx=6)
-            row.pack(fill=tk.X, padx=6, pady=3)
+            row = ctk.CTkFrame(list_scroll, fg_color="#161C28", corner_radius=7, border_width=1, border_color="#1F2937")
+            row.pack(fill=tk.X, padx=4, pady=3)
+            rpad = ctk.CTkFrame(row, fg_color="transparent")
+            rpad.pack(fill=tk.X, padx=8, pady=6)
 
             try:
-                pil_img = Image.open(p).resize((32, 32), Image.Resampling.NEAREST)
-                tk_img = ImageTk.PhotoImage(pil_img)
-                self._storage_bl_images.append(tk_img)
-
-                img_lbl = tk.Label(row, image=tk_img, bg="#21262d")
-                img_lbl.pack(side=tk.LEFT, padx=(0, 8))
+                pil_img = Image.open(p)
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(30, 30))
+                self._storage_bl_images.append(ctk_img)
+                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 8))
             except Exception:
                 pass
 
-            name_lbl = tk.Label(row, text=p.stem, font=("Segoe UI", 9, "bold"), bg="#21262d", fg="#e1e2e6")
-            name_lbl.pack(side=tk.LEFT)
+            ctk.CTkLabel(rpad, text=p.stem, font=("Segoe UI", 11, "bold"), text_color="#F3F4F6").pack(side=tk.LEFT)
+            ctk.CTkLabel(
+                rpad, text="Ditinggal di Tas", font=("Consolas", 9, "bold"),
+                fg_color="#45121B", text_color="#FCA5A5", corner_radius=5, height=20, padx=6
+            ).pack(side=tk.LEFT, padx=(8, 0))
 
-            badge = tk.Label(row, text=" [Ditinggal di Tas] ", font=("Segoe UI", 7, "bold"), bg="#da3633", fg="#ffffff", padx=4, pady=1)
-            badge.pack(side=tk.LEFT, padx=(8, 0))
-
-            del_btn = tk.Button(
-                row,
-                text="Hapus",
-                font=("Segoe UI", 8),
-                bg="#30363d",
-                fg="#e1e2e6",
-                relief="flat",
-                command=lambda path=p: self.delete_storage_blacklist_icon(path)
-            )
-            del_btn.pack(side=tk.RIGHT)
+            self._make_obsidian_btn(
+                rpad, "Hapus", command=lambda path=p: self.delete_storage_blacklist_icon(path),
+                variant="secondary", height=26, width=62, font_size=10, bold=False
+            ).pack(side=tk.RIGHT)
 
     def delete_storage_blacklist_icon(self, path: Path):
         if messagebox.askyesno("Konfirmasi", f"Hapus '{path.name}' dari Blacklist Simpan Gudang?"):
@@ -2308,12 +2560,10 @@ class FarmerGUI(tk.Tk):
                 messagebox.showerror("Error", f"Gagal menghapus: {e}")
 
     # =========================================================================
-    # TAB 5: Blacklist Tarik Gudang (Item Ditinggalkan di Gudang - Storage -> Tas)
+    # TAB 5: Blacklist Tarik Gudang (Storage -> Tas) - Obsidian Dark
     # =========================================================================
     def _build_storage_withdraw_blacklist_tab(self):
-        _, scroll_inner = self._create_scrollable_container(self.tab_storage_withdraw_blacklist, bg="#18191c")
-        container = tk.Frame(scroll_inner, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        _, container = self._make_scroll_page(self.tab_storage_withdraw_blacklist)
 
         wrap_val = 380 if self.is_compact_mode else 720
         desc_compact = (
@@ -2327,19 +2577,18 @@ class FarmerGUI(tk.Tk):
             "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan ditarik ke slot tas kosong sampai tas penuh untuk dijual ke pedagang."
         )
 
-        rule_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=10)
-        rule_card.pack(fill=tk.X, pady=(0, 10))
+        _, rule_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
 
-        desc = tk.Label(
-            rule_card,
+        desc = ctk.CTkLabel(
+            rule_inner,
             text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 9),
-            bg="#222428",
-            fg="#8b949e",
+            font=("Segoe UI", 11),
+            text_color="#9CA3AF",
+            anchor=tk.W,
             justify=tk.LEFT,
             wraplength=wrap_val
         )
-        desc.pack(anchor=tk.W, pady=(0, 6))
+        desc.pack(fill=tk.X, pady=(0, 8))
         self._responsive_labels.append((desc, desc_compact, desc_normal))
 
         self.var_storage_withdraw_blacklist_enabled = tk.BooleanVar(
@@ -2348,99 +2597,57 @@ class FarmerGUI(tk.Tk):
         cb1_compact = "Aktifkan Blacklist Tarik (Jangan tarik item blacklist)"
         cb1_normal = "Aktifkan Blacklist Tarik Gudang (Jangan tarik item yang cocok dengan Ikon Blacklist)"
 
-        sw_row_w = tk.Frame(rule_card, bg="#222428")
-        sw_row_w.pack(fill=tk.X, pady=(2, 2))
-        self.sw_withdraw_bl = ModernSwitch(sw_row_w, variable=self.var_storage_withdraw_blacklist_enabled, command=self._on_toggle_storage_withdraw_blacklist)
-        self.sw_withdraw_bl.pack(side=tk.LEFT, padx=(0, 10))
-        lbl_w = tk.Label(
+        sw_row_w = ctk.CTkFrame(rule_inner, fg_color="transparent")
+        sw_row_w.pack(fill=tk.X, pady=(2, 0))
+        self.sw_withdraw_bl = self._make_obsidian_switch(
+            sw_row_w, variable=self.var_storage_withdraw_blacklist_enabled, text="", command=self._on_toggle_storage_withdraw_blacklist
+        )
+        self.sw_withdraw_bl.configure(width=44)
+        self.sw_withdraw_bl.pack(side=tk.LEFT, padx=(0, 6))
+        lbl_w = ctk.CTkLabel(
             sw_row_w,
             text=cb1_compact if self.is_compact_mode else cb1_normal,
-            bg="#222428",
-            fg="#e1e2e6",
-            font=("Segoe UI", 9, "bold"),
+            text_color="#F3F4F6",
+            font=("Segoe UI", 11, "bold"),
+            anchor=tk.W,
             justify=tk.LEFT,
             wraplength=wrap_val
         )
-        lbl_w.pack(side=tk.LEFT, fill=tk.X)
+        lbl_w.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._responsive_labels.append((lbl_w, cb1_compact, cb1_normal))
 
         # Blacklist Tarik Gudang Box
-        self.box_storage_withdraw_frame = tk.Frame(
-            container,
-            bg="#222428",
-            highlightthickness=1,
-            highlightbackground="#30363d",
-            bd=0,
-            relief="flat",
-            padx=14,
-            pady=12
+        self.box_storage_withdraw_frame, wd_inner, self.lbl_storage_withdraw_title = self._make_obsidian_card(
+            container, "🚫 Daftar Blacklist Tarik Gudang (Item Ditinggal di Gudang)",
+            title_color="#EF4444", fill=tk.BOTH, expand=True, bottom_pad=4
         )
-        self.box_storage_withdraw_frame.pack(fill=tk.BOTH, expand=True)
 
-        self.lbl_storage_withdraw_title = tk.Label(
-            self.box_storage_withdraw_frame,
-            text="🚫 Daftar Blacklist Tarik Gudang (Item Ditinggal di Gudang)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#f85149"
-        )
-        self.lbl_storage_withdraw_title.pack(anchor=tk.W, pady=(0, 8))
-
-        btn_bar = tk.Frame(self.box_storage_withdraw_frame, bg="#222428")
+        btn_bar = ctk.CTkFrame(wd_inner, fg_color="transparent")
         btn_bar.pack(fill=tk.X, pady=(0, 8))
 
-        ModernButton(
-            btn_bar,
-            text="✂️ Tangkap Ikon Gudang",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=30,
-            command=lambda: self.crop_icon_dialog(target="storage_withdraw_blacklist", source_area="storage")
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            btn_bar,
-            text="✂️ Tangkap Ikon Tas",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            fg="#e1e2e6",
-            corner_radius=6,
-            height=30,
-            command=lambda: self.crop_icon_dialog(target="storage_withdraw_blacklist", source_area="inventory")
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            btn_bar,
-            text="➕ Tambah Gambar...",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            fg="#e1e2e6",
-            corner_radius=6,
-            height=30,
-            command=lambda: self.add_whitelist_icon(target="storage_withdraw_blacklist")
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            btn_bar,
-            text="🔄 Refresh",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=30,
-            command=self.refresh_storage_withdraw_blacklist_view
+        self._make_obsidian_btn(
+            btn_bar, "✂️ Ikon Gudang",
+            command=lambda: self.crop_icon_dialog(target="storage_withdraw_blacklist", source_area="storage"),
+            variant="primary", height=30
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            btn_bar, "✂️ Ikon Tas",
+            command=lambda: self.crop_icon_dialog(target="storage_withdraw_blacklist", source_area="inventory"),
+            variant="secondary", height=30
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            btn_bar, "➕ Gambar",
+            command=lambda: self.add_whitelist_icon(target="storage_withdraw_blacklist"),
+            variant="secondary", height=30
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            btn_bar, "🔄 Refresh", command=self.refresh_storage_withdraw_blacklist_view,
+            variant="secondary", height=30, bold=False
         ).pack(side=tk.LEFT)
 
-        self.storage_withdraw_blacklist_frame = tk.Frame(self.box_storage_withdraw_frame, bg="#0d1117", highlightthickness=1, highlightbackground="#2b2d31", bd=0, relief="flat")
+        self.storage_withdraw_blacklist_frame = ctk.CTkFrame(
+            wd_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
         self.storage_withdraw_blacklist_frame.pack(fill=tk.BOTH, expand=True)
 
         self.refresh_storage_withdraw_blacklist_view()
@@ -2454,86 +2661,144 @@ class FarmerGUI(tk.Tk):
         self.append_log(f"Blacklist Tarik Gudang diatur ke: {'AKTIF' if val else 'NON-AKTIF'}")
         self.show_toast(f"Blacklist Tarik Gudang {'diaktifkan' if val else 'dinonaktifkan'}", "info")
 
+    def _toggle_withdraw_blacklist_item(self, filename: str, var_en: tk.BooleanVar, badge_lbl: ctk.CTkLabel, name_lbl: ctk.CTkLabel):
+        is_active = bool(var_en.get())
+        withdraw_cfg = self.config.data.setdefault("storage_withdraw", {})
+        disabled_list = list(withdraw_cfg.get("disabled_items", []) or [])
+
+        if is_active:
+            disabled_list = [x for x in disabled_list if x != filename]
+            badge_lbl.configure(text="Aktif • Tinggal di Gudang", fg_color="#3B2F12", text_color="#F59E0B")
+            name_lbl.configure(text_color="#F3F4F6")
+        else:
+            if filename not in disabled_list:
+                disabled_list.append(filename)
+            badge_lbl.configure(text="Nonaktif • Ikut Ditarik", fg_color="#1F2937", text_color="#9CA3AF")
+            name_lbl.configure(text_color="#9CA3AF")
+
+        withdraw_cfg["disabled_items"] = disabled_list
+        self.config.save()
+
+        # Refresh counter on section title
+        bl_dir = self.config.storage_withdraw_blacklist_dir
+        icons = sorted(list(bl_dir.glob("*.png")) + list(bl_dir.glob("*.jpg")), key=lambda p: p.name.lower())
+        disabled_set = set(disabled_list)
+        active_cnt = sum(1 for p in icons if p.name not in disabled_set)
+        if hasattr(self, 'lbl_storage_withdraw_title'):
+            self.lbl_storage_withdraw_title.configure(
+                text=f"🚫 Daftar Blacklist Tarik Gudang ({active_cnt}/{len(icons)} Item Aktif)"
+            )
+
+        status_word = "diaktifkan" if is_active else "dinonaktifkan"
+        self.append_log(f"[Blacklist Tarik Gudang] Item '{Path(filename).stem}' {status_word} ({active_cnt}/{len(icons)} aktif).")
+
     def refresh_storage_withdraw_blacklist_view(self):
         for widget in self.storage_withdraw_blacklist_frame.winfo_children():
             widget.destroy()
 
         bl_dir = self.config.storage_withdraw_blacklist_dir
         icons = sorted(list(bl_dir.glob("*.png")) + list(bl_dir.glob("*.jpg")), key=lambda p: p.name.lower())
+        disabled_set = set(self.config.get("storage_withdraw", "disabled_items", []) or [])
+        active_cnt = sum(1 for p in icons if p.name not in disabled_set)
 
         if hasattr(self, 'lbl_storage_withdraw_title'):
-            self.lbl_storage_withdraw_title.config(text=f"🚫 Daftar Blacklist Tarik Gudang ({len(icons)} Item)")
+            self.lbl_storage_withdraw_title.configure(
+                text=f"🚫 Daftar Blacklist Tarik Gudang ({active_cnt}/{len(icons)} Item Aktif)"
+            )
 
         if not icons:
-            empty_lbl = tk.Label(
+            ctk.CTkLabel(
                 self.storage_withdraw_blacklist_frame,
                 text="Belum ada item dalam Blacklist Tarik Gudang.\nItem di sini tidak akan ditarik dari gudang ke tas.",
-                bg="#161b22",
-                fg="#8b949e",
-                pady=30
-            )
-            empty_lbl.pack()
+                text_color="#9CA3AF",
+                font=("Segoe UI", 11)
+            ).pack(pady=30, padx=10)
             return
 
-        canvas = tk.Canvas(self.storage_withdraw_blacklist_frame, bg="#161b22", highlightthickness=0)
-        scroll = tk.Scrollbar(self.storage_withdraw_blacklist_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = tk.Frame(canvas, bg="#161b22")
-
-        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scroll.set)
-
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        list_scroll = ctk.CTkScrollableFrame(
+            self.storage_withdraw_blacklist_frame,
+            fg_color="transparent",
+            height=290,
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
+        )
+        list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         self._storage_withdraw_bl_images = []
+        self._storage_withdraw_bl_vars = []
         for p in icons:
-            row = tk.Frame(scrollable_frame, bg="#21262d", pady=3, padx=6)
-            row.pack(fill=tk.X, padx=6, pady=3)
+            is_enabled = p.name not in disabled_set
+            row = ctk.CTkFrame(list_scroll, fg_color="#161C28", corner_radius=7, border_width=1, border_color="#1F2937")
+            row.pack(fill=tk.X, padx=4, pady=3)
+            rpad = ctk.CTkFrame(row, fg_color="transparent")
+            rpad.pack(fill=tk.X, padx=8, pady=6)
+
+            var_en = tk.BooleanVar(value=is_enabled)
+            self._storage_withdraw_bl_vars.append(var_en)
+
+            sw_holder = ctk.CTkFrame(rpad, fg_color="transparent")
+            sw_holder.pack(side=tk.LEFT, padx=(0, 4))
 
             try:
-                pil_img = Image.open(p).resize((32, 32), Image.Resampling.NEAREST)
-                tk_img = ImageTk.PhotoImage(pil_img)
-                self._storage_withdraw_bl_images.append(tk_img)
-
-                img_lbl = tk.Label(row, image=tk_img, bg="#21262d")
-                img_lbl.pack(side=tk.LEFT, padx=(0, 8))
+                pil_img = Image.open(p)
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(30, 30))
+                self._storage_withdraw_bl_images.append(ctk_img)
+                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 8))
             except Exception:
                 pass
 
-            name_lbl = tk.Label(row, text=p.stem, font=("Segoe UI", 9, "bold"), bg="#21262d", fg="#e1e2e6")
+            name_lbl = ctk.CTkLabel(
+                rpad,
+                text=p.stem,
+                font=("Segoe UI", 11, "bold"),
+                text_color="#F3F4F6" if is_enabled else "#9CA3AF"
+            )
             name_lbl.pack(side=tk.LEFT)
 
-            badge = tk.Label(row, text=" [Ditinggal di Gudang] ", font=("Segoe UI", 7, "bold"), bg="#d29922", fg="#0d1117", padx=4, pady=1)
+            badge = ctk.CTkLabel(
+                rpad,
+                text="Aktif • Tinggal di Gudang" if is_enabled else "Nonaktif • Ikut Ditarik",
+                font=("Consolas", 9, "bold"),
+                fg_color="#3B2F12" if is_enabled else "#1F2937",
+                text_color="#F59E0B" if is_enabled else "#9CA3AF",
+                corner_radius=5,
+                height=20,
+                padx=6
+            )
             badge.pack(side=tk.LEFT, padx=(8, 0))
 
-            del_btn = tk.Button(
-                row,
-                text="Hapus",
-                font=("Segoe UI", 8),
-                bg="#30363d",
-                fg="#e1e2e6",
-                relief="flat",
-                command=lambda path=p: self.delete_storage_withdraw_blacklist_icon(path)
+            sw = self._make_obsidian_switch(
+                sw_holder,
+                variable=var_en,
+                text="",
+                command=lambda fname=p.name, v=var_en, b=badge, nl=name_lbl: self._toggle_withdraw_blacklist_item(fname, v, b, nl)
             )
-            del_btn.pack(side=tk.RIGHT)
+            sw.configure(width=44)
+            sw.pack()
+
+            self._make_obsidian_btn(
+                rpad, "Hapus", command=lambda path=p: self.delete_storage_withdraw_blacklist_icon(path),
+                variant="secondary", height=26, width=62, font_size=10, bold=False
+            ).pack(side=tk.RIGHT)
 
     def delete_storage_withdraw_blacklist_icon(self, path: Path):
         if messagebox.askyesno("Konfirmasi", f"Hapus '{path.name}' dari Blacklist Tarik Gudang?"):
             try:
+                fname = path.name
                 path.unlink()
+                withdraw_cfg = self.config.data.get("storage_withdraw", {})
+                if "disabled_items" in withdraw_cfg:
+                    withdraw_cfg["disabled_items"] = [x for x in withdraw_cfg["disabled_items"] if x != fname]
+                    self.config.save()
                 self.refresh_storage_withdraw_blacklist_view()
             except Exception as e:
                 messagebox.showerror("Error", f"Gagal menghapus: {e}")
 
-
     # =========================================================================
-    # TAB 6: Blacklist Jual Merchant NPC
+    # TAB 6: Blacklist Jual Merchant NPC - Obsidian Dark
     # =========================================================================
     def _build_whitelist_tab(self):
-        _, scroll_inner = self._create_scrollable_container(self.tab_whitelist, bg="#18191c")
-        container = tk.Frame(scroll_inner, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        _, container = self._make_scroll_page(self.tab_whitelist)
 
         wrap_val = 380 if self.is_compact_mode else 720
         desc_compact = (
@@ -2547,71 +2812,40 @@ class FarmerGUI(tk.Tk):
             "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan langsung dijual ke toko dan dikonfirmasi dengan tombol Enter."
         )
 
-        rule_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=10)
-        rule_card.pack(fill=tk.X, pady=(0, 10))
+        _, rule_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
 
-        desc = tk.Label(
-            rule_card,
+        desc = ctk.CTkLabel(
+            rule_inner,
             text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 9),
-            bg="#222428",
-            fg="#8b949e",
+            font=("Segoe UI", 11),
+            text_color="#9CA3AF",
+            anchor=tk.W,
             justify=tk.LEFT,
             wraplength=wrap_val
         )
-        desc.pack(anchor=tk.W)
+        desc.pack(fill=tk.X)
         self._responsive_labels.append((desc, desc_compact, desc_normal))
 
-        self.box_merchant_frame = tk.Frame(
-            container,
-            bg="#222428",
-            highlightthickness=1,
-            highlightbackground="#30363d",
-            bd=0,
-            relief="flat",
-            padx=14,
-            pady=12
+        self.box_merchant_frame, merch_inner, self.lbl_merchant_bl_title = self._make_obsidian_card(
+            container, "🚫 Daftar Blacklist Jual NPC (Item Ditinggal di Tas)",
+            title_color="#EF4444", fill=tk.BOTH, expand=True, bottom_pad=4
         )
-        self.box_merchant_frame.pack(fill=tk.BOTH, expand=True)
 
-        self.lbl_merchant_bl_title = tk.Label(
-            self.box_merchant_frame,
-            text="🚫 Daftar Blacklist Jual NPC (Item Ditinggal di Tas)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#f85149"
-        )
-        self.lbl_merchant_bl_title.pack(anchor=tk.W, pady=(0, 8))
-
-        bar = tk.Frame(self.box_merchant_frame, bg="#222428")
+        bar = ctk.CTkFrame(merch_inner, fg_color="transparent")
         bar.pack(fill=tk.X, pady=(0, 8))
 
-        ModernButton(
-            bar,
-            text="✂️ Tangkap Ikon Tas",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=30,
-            command=lambda: self.crop_icon_dialog(target="merchant")
+        self._make_obsidian_btn(
+            bar, "✂️ Tangkap Ikon Tas", command=lambda: self.crop_icon_dialog(target="merchant"),
+            variant="primary", height=30
         ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            bar,
-            text="🔄 Refresh",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#21262d",
-            hover_bg="#30363d",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=30,
-            command=self.refresh_whitelist_view
+        self._make_obsidian_btn(
+            bar, "🔄 Refresh", command=self.refresh_whitelist_view,
+            variant="secondary", height=30, bold=False
         ).pack(side=tk.LEFT)
 
-        self.whitelist_frame = tk.Frame(self.box_merchant_frame, bg="#0d1117", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
+        self.whitelist_frame = ctk.CTkFrame(
+            merch_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
         self.whitelist_frame.pack(fill=tk.BOTH, expand=True)
 
         self.refresh_whitelist_view()
@@ -2624,61 +2858,51 @@ class FarmerGUI(tk.Tk):
         icons = sorted(list(merchant_bl_dir.glob("*.png")) + list(merchant_bl_dir.glob("*.jpg")), key=lambda p: p.name.lower())
 
         if hasattr(self, 'lbl_merchant_bl_title'):
-            self.lbl_merchant_bl_title.config(text=f"🚫 Daftar Blacklist Jual NPC ({len(icons)} Item)")
+            self.lbl_merchant_bl_title.configure(text=f"🚫 Daftar Blacklist Jual NPC ({len(icons)} Item)")
 
         if not icons:
-            empty_lbl = tk.Label(
+            ctk.CTkLabel(
                 self.whitelist_frame,
                 text="Belum ada item dalam Blacklist Jual NPC.\nItem di sini tidak akan dijual ke toko (tetap aman di tas).",
-                bg="#161b22",
-                fg="#8b949e",
-                pady=40
-            )
-            empty_lbl.pack()
+                text_color="#9CA3AF",
+                font=("Segoe UI", 11)
+            ).pack(pady=35, padx=10)
             return
 
-        canvas = tk.Canvas(self.whitelist_frame, bg="#161b22", highlightthickness=0)
-        scroll = tk.Scrollbar(self.whitelist_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = tk.Frame(canvas, bg="#161b22")
-
-        scrollable_frame.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scroll.set)
-
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+        list_scroll = ctk.CTkScrollableFrame(
+            self.whitelist_frame,
+            fg_color="transparent",
+            height=300,
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
+        )
+        list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
 
         self._icon_images = []
         for p in icons:
-            row = tk.Frame(scrollable_frame, bg="#21262d", pady=4, padx=8)
-            row.pack(fill=tk.X, padx=8, pady=4)
+            row = ctk.CTkFrame(list_scroll, fg_color="#161C28", corner_radius=7, border_width=1, border_color="#1F2937")
+            row.pack(fill=tk.X, padx=4, pady=3)
+            rpad = ctk.CTkFrame(row, fg_color="transparent")
+            rpad.pack(fill=tk.X, padx=8, pady=6)
 
             try:
-                pil_img = Image.open(p).resize((36, 36), Image.Resampling.NEAREST)
-                tk_img = ImageTk.PhotoImage(pil_img)
-                self._icon_images.append(tk_img)
-
-                img_lbl = tk.Label(row, image=tk_img, bg="#21262d")
-                img_lbl.pack(side=tk.LEFT, padx=(0, 10))
+                pil_img = Image.open(p)
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(32, 32))
+                self._icon_images.append(ctk_img)
+                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 10))
             except Exception:
                 pass
 
-            name_lbl = tk.Label(row, text=p.stem, font=("Segoe UI", 10, "bold"), bg="#21262d", fg="#e1e2e6")
-            name_lbl.pack(side=tk.LEFT)
+            ctk.CTkLabel(rpad, text=p.stem, font=("Segoe UI", 11, "bold"), text_color="#F3F4F6").pack(side=tk.LEFT)
+            ctk.CTkLabel(
+                rpad, text="Ditinggal di Tas", font=("Consolas", 9, "bold"),
+                fg_color="#45121B", text_color="#FCA5A5", corner_radius=5, height=20, padx=6
+            ).pack(side=tk.LEFT, padx=(8, 0))
 
-            badge = tk.Label(row, text=" [Ditinggal di Tas] ", font=("Segoe UI", 7, "bold"), bg="#da3633", fg="#ffffff", padx=4, pady=1)
-            badge.pack(side=tk.LEFT, padx=(8, 0))
-
-            del_btn = tk.Button(
-                row,
-                text="Hapus",
-                font=("Segoe UI", 8),
-                bg="#30363d",
-                fg="#e1e2e6",
-                relief="flat",
-                command=lambda path=p: self.delete_whitelist_icon(path)
-            )
-            del_btn.pack(side=tk.RIGHT)
+            self._make_obsidian_btn(
+                rpad, "Hapus", command=lambda path=p: self.delete_whitelist_icon(path),
+                variant="secondary", height=26, width=62, font_size=10, bold=False
+            ).pack(side=tk.RIGHT)
 
     def delete_whitelist_icon(self, path: Path):
         if messagebox.askyesno("Konfirmasi", f"Hapus '{path.name}' dari Blacklist Jual NPC?"):
@@ -2758,55 +2982,53 @@ class FarmerGUI(tk.Tk):
             rows = int(inv_cfg.get("rows", 4))
             source_label = "Tas (Inventory)"
 
-        win = tk.Toplevel(self)
+        win = ctk.CTkToplevel(self)
         win.title(f"Potong Ikon Slot {source_label} ({target_name})")
-        win.geometry("450x390")
-        win.configure(bg="#222428")
+        win.geometry("450x410")
+        win.configure(fg_color="#131822")
         win.resizable(False, False)
         self._enable_dark_title_bar(win)
 
-        tk.Label(
+        ctk.CTkLabel(
             win,
             text=f"Potong Ikon dari Slot {source_label}\n({target_name})",
-            font=("Segoe UI", 11, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(pady=(12, 4))
+            font=("Segoe UI", 13, "bold"),
+            text_color="#60A5FA"
+        ).pack(pady=(14, 4))
 
-        tk.Label(
+        ctk.CTkLabel(
             win,
             text=f"Grid {source_label} Terkalibrasi: {cols} Kolom x {rows} Baris ({cols * rows} Slot)",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            fg="#8b949e"
-        ).pack(pady=(0, 8))
+            font=("Segoe UI", 10),
+            text_color="#9CA3AF"
+        ).pack(pady=(0, 10))
 
-        f_grid = tk.Frame(win, bg="#222428")
+        f_grid = ctk.CTkFrame(win, fg_color="transparent")
         f_grid.pack(pady=4)
 
-        tk.Label(f_grid, text=f"Kolom (1 - {cols}):", bg="#222428", fg="#e1e2e6", font=("Segoe UI", 9)).grid(row=0, column=0, padx=5, pady=4, sticky=tk.W)
-        col_entry = tk.Entry(f_grid, width=8, bg="#161b22", fg="#e1e2e6", insertbackground="#ffffff", font=("Segoe UI", 9))
+        ctk.CTkLabel(f_grid, text=f"Kolom (1 - {cols}):", text_color="#F3F4F6", font=("Segoe UI", 11)).grid(row=0, column=0, padx=6, pady=4, sticky=tk.W)
+        col_entry = self._make_obsidian_entry(f_grid, width=90, font_color="#F3F4F6")
         col_entry.insert(0, "1")
-        col_entry.grid(row=0, column=1, padx=5, pady=4)
+        col_entry.grid(row=0, column=1, padx=6, pady=4, sticky=tk.W)
 
-        tk.Label(f_grid, text=f"Baris (1 - {rows}):", bg="#222428", fg="#e1e2e6", font=("Segoe UI", 9)).grid(row=1, column=0, padx=5, pady=4, sticky=tk.W)
-        row_entry = tk.Entry(f_grid, width=8, bg="#161b22", fg="#e1e2e6", insertbackground="#ffffff", font=("Segoe UI", 9))
+        ctk.CTkLabel(f_grid, text=f"Baris (1 - {rows}):", text_color="#F3F4F6", font=("Segoe UI", 11)).grid(row=1, column=0, padx=6, pady=4, sticky=tk.W)
+        row_entry = self._make_obsidian_entry(f_grid, width=90, font_color="#F3F4F6")
         row_entry.insert(0, "1")
-        row_entry.grid(row=1, column=1, padx=5, pady=4)
+        row_entry.grid(row=1, column=1, padx=6, pady=4, sticky=tk.W)
 
-        tk.Label(f_grid, text="Nama Item:", bg="#222428", fg="#e1e2e6", font=("Segoe UI", 9)).grid(row=2, column=0, padx=5, pady=4, sticky=tk.W)
-        name_entry = tk.Entry(f_grid, width=18, bg="#161b22", fg="#e1e2e6", insertbackground="#ffffff", font=("Segoe UI", 9))
+        ctk.CTkLabel(f_grid, text="Nama Item:", text_color="#F3F4F6", font=("Segoe UI", 11)).grid(row=2, column=0, padx=6, pady=4, sticky=tk.W)
+        name_entry = self._make_obsidian_entry(f_grid, width=180, font_color="#F3F4F6", mono=False)
         name_entry.insert(0, "item_baru")
-        name_entry.grid(row=2, column=1, padx=5, pady=4)
+        name_entry.grid(row=2, column=1, padx=6, pady=4, sticky=tk.W)
 
         # Preview Container
-        f_prev = tk.Frame(win, bg="#161b22", padx=10, pady=8, relief="ridge", bd=1)
-        f_prev.pack(pady=8)
+        f_prev = ctk.CTkFrame(win, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        f_prev.pack(pady=10, padx=20)
 
-        lbl_img_prev = tk.Label(f_prev, text="[ Belum ada preview ]", bg="#161b22", fg="#8b949e", width=22, height=3)
-        lbl_img_prev.pack()
+        lbl_img_prev = ctk.CTkLabel(f_prev, text="[ Belum ada preview ]", text_color="#9CA3AF", width=160, height=56)
+        lbl_img_prev.pack(padx=12, pady=8)
 
-        lbl_status = tk.Label(win, text="Klik 'Ambil / Preview' untuk melihat gambar slot dari game.", font=("Segoe UI", 8), bg="#222428", fg="#8b949e")
+        lbl_status = ctk.CTkLabel(win, text="Klik 'Ambil / Preview Slot' untuk melihat gambar dari game.", font=("Segoe UI", 10), text_color="#9CA3AF")
         lbl_status.pack(pady=(0, 8))
 
         current_crop = [None]
@@ -2849,16 +3071,14 @@ class FarmerGUI(tk.Tk):
             current_crop[0] = crop
             is_empty = self.matcher.is_slot_empty(crop)
 
-            # Resize for clear visual display
-            disp_crop = crop.resize((48, 48), Image.Resampling.NEAREST)
-            tk_img = ImageTk.PhotoImage(disp_crop)
-            preview_tk[0] = tk_img
-            lbl_img_prev.config(image=tk_img, text="", width=48, height=48)
+            ctk_img = ctk.CTkImage(light_image=crop, dark_image=crop, size=(48, 48))
+            preview_tk[0] = ctk_img
+            lbl_img_prev.configure(image=ctk_img, text="", width=48, height=48)
 
             if is_empty:
-                lbl_status.config(text="⚠️ Slot terdeteksi KOSONG / Blank. Pastikan slot ada isinya!", fg="#f85149")
+                lbl_status.configure(text="⚠️ Slot terdeteksi KOSONG / Blank. Pastikan slot ada isinya!", text_color="#EF4444")
             else:
-                lbl_status.config(text="✓ Ikon item berhasil tertangkap!", fg="#3fb950")
+                lbl_status.configure(text="✓ Ikon item berhasil tertangkap!", text_color="#10B981")
 
         def do_save():
             if current_crop[0] is None:
@@ -2889,42 +3109,19 @@ class FarmerGUI(tk.Tk):
                 f"✓ Data item lama tidak tertimpa dan jumlah blacklist berhasil bertambah!"
             )
 
-        btn_bar = tk.Frame(win, bg="#222428")
-        btn_bar.pack(pady=4)
+        btn_bar = ctk.CTkFrame(win, fg_color="transparent")
+        btn_bar.pack(pady=6)
 
-        tk.Button(
-            btn_bar,
-            text="🔍 Ambil / Preview Slot",
-            bg="#1f6feb",
-            fg="#ffffff",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=12,
-            pady=5,
-            command=do_preview
-        ).pack(side=tk.LEFT, padx=6)
-
-        tk.Button(
-            btn_bar,
-            text="💾 Simpan Ikon",
-            bg="#238636",
-            fg="#ffffff",
-            font=("Segoe UI", 9, "bold"),
-            relief="flat",
-            padx=14,
-            pady=5,
-            command=do_save
-        ).pack(side=tk.LEFT, padx=6)
+        self._make_obsidian_btn(btn_bar, "🔍 Ambil / Preview Slot", command=do_preview, variant="primary", height=32).pack(side=tk.LEFT, padx=6)
+        self._make_obsidian_btn(btn_bar, "💾 Simpan Ikon", command=do_save, variant="success", height=32).pack(side=tk.LEFT, padx=6)
 
     # =========================================================================
-    # TAB 6: Auto Skill (Smart Combo & Timer Interval)
+    # TAB 7: Auto Skill (Smart Combo & Timer Interval) - Obsidian Dark
     # =========================================================================
     def _build_skill_tab(self):
-        container = tk.Frame(self.tab_skill, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        _, container = self._make_scroll_page(self.tab_skill)
 
-        top_frame = tk.Frame(container, bg="#222428", padx=14, pady=12, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        top_frame.pack(fill=tk.X, pady=(0, 10))
+        _, top_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
 
         skill_cfg = self.config.get("auto_skill", DEFAULT_SKILL_CONFIG)
         self.var_skill_enabled = tk.BooleanVar(value=skill_cfg.get("enabled", True))
@@ -2932,117 +3129,135 @@ class FarmerGUI(tk.Tk):
         self.var_skill_mode = tk.StringVar(value=skill_cfg.get("mode", "smart_combo"))
         self.var_skill_combo_interval = tk.StringVar(value=str(skill_cfg.get("combo_check_interval_sec", 0.05)))
 
-        top_sw1 = tk.Frame(top_frame, bg="#222428")
+        top_sw1 = ctk.CTkFrame(top_inner, fg_color="transparent")
         top_sw1.pack(fill=tk.X, pady=(0, 4))
-        self.sw_skill_en = ModernSwitch(top_sw1, variable=self.var_skill_enabled, command=self._save_skill_settings)
-        self.sw_skill_en.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(
-            top_sw1,
-            text="⚡ Aktifkan Auto Skill",
-            bg="#222428",
-            fg="#58a6ff",
-            font=("Segoe UI", 9, "bold")
-        ).pack(side=tk.LEFT)
+        self.sw_skill_en = self._make_obsidian_switch(
+            top_sw1, variable=self.var_skill_enabled, text="⚡ Aktifkan Auto Skill",
+            command=self._save_skill_settings, text_color="#60A5FA"
+        )
+        self.sw_skill_en.pack(side=tk.LEFT)
 
-        top_sw2 = tk.Frame(top_frame, bg="#222428")
-        top_sw2.pack(fill=tk.X, pady=(2, 6))
-        self.sw_skill_sync = ModernSwitch(top_sw2, variable=self.var_skill_sync_hunt, command=self._save_skill_settings)
-        self.sw_skill_sync.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(
-            top_sw2,
-            text="⚔️ Sinkronkan dengan Mode Auto Hunt",
-            bg="#222428",
-            fg="#e1e2e6",
-            font=("Segoe UI", 9)
-        ).pack(side=tk.LEFT)
+        top_sw2 = ctk.CTkFrame(top_inner, fg_color="transparent")
+        top_sw2.pack(fill=tk.X, pady=(2, 8))
+        self.sw_skill_sync = self._make_obsidian_switch(
+            top_sw2, variable=self.var_skill_sync_hunt, text="⚔️ Sinkronkan dengan Mode Auto Hunt",
+            command=self._save_skill_settings, text_color="#D1D5DB", bold=False
+        )
+        self.sw_skill_sync.pack(side=tk.LEFT)
 
-        # Mode Selection Bar (2-row layout: Row 1 Header, Row 2 Options)
-        mode_box = tk.Frame(top_frame, bg="#18191c", padx=10, pady=8, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        mode_box.pack(fill=tk.X, pady=(2, 8))
+        # Mode Selection Bar (Clear Modern Segmented Mode Cards - Issue #30)
+        mode_box = ctk.CTkFrame(
+            top_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
+        mode_box.pack(fill=tk.X, pady=(0, 8))
+        mode_pad = ctk.CTkFrame(mode_box, fg_color="transparent")
+        mode_pad.pack(fill=tk.X, padx=10, pady=8)
 
-        mode_header_row = tk.Frame(mode_box, bg="#18191c")
-        mode_header_row.pack(fill=tk.X, pady=(0, 4))
-        tk.Label(
+        mode_header_row = ctk.CTkFrame(mode_pad, fg_color="transparent")
+        mode_header_row.pack(fill=tk.X, pady=(0, 6))
+        ctk.CTkLabel(
             mode_header_row,
             text="PILIH MODE AUTO SKILL:",
-            bg="#18191c",
-            fg="#d29922",
-            font=("Segoe UI", 9, "bold")
+            text_color="#F59E0B",
+            font=("Segoe UI", 10, "bold")
         ).pack(side=tk.LEFT)
 
-        mode_opts_row = tk.Frame(mode_box, bg="#18191c")
+        self.lbl_skill_mode_active_badge = ctk.CTkLabel(
+            mode_header_row,
+            text="● AKTIF: SMART COMBO",
+            fg_color="#3B82F6",
+            text_color="#FFFFFF",
+            font=("Consolas", 10, "bold"),
+            corner_radius=6,
+            height=22,
+            padx=8
+        )
+        self.lbl_skill_mode_active_badge.pack(side=tk.RIGHT)
+
+        mode_opts_row = ctk.CTkFrame(mode_pad, fg_color="transparent")
         mode_opts_row.pack(fill=tk.X)
 
-        tk.Radiobutton(
+        def _make_mode_card(parent, mode_val, title_text, desc_text):
+            card = ctk.CTkFrame(
+                parent,
+                fg_color="#131822",
+                border_width=1,
+                border_color="#1F2937",
+                corner_radius=8,
+                cursor="hand2"
+            )
+            cpad = ctk.CTkFrame(card, fg_color="transparent", cursor="hand2")
+            cpad.pack(fill=tk.X, padx=10, pady=7)
+
+            top_line = ctk.CTkFrame(cpad, fg_color="transparent", cursor="hand2")
+            top_line.pack(fill=tk.X)
+
+            lbl_title = ctk.CTkLabel(
+                top_line,
+                text=title_text,
+                text_color="#F3F4F6",
+                font=("Segoe UI", 11, "bold"),
+                cursor="hand2"
+            )
+            lbl_title.pack(side=tk.LEFT)
+
+            lbl_pill = ctk.CTkLabel(
+                top_line,
+                text="Nonaktif",
+                fg_color="#1A2230",
+                text_color="#6B7280",
+                font=("Consolas", 9, "bold"),
+                corner_radius=5,
+                height=20,
+                padx=6,
+                cursor="hand2"
+            )
+            lbl_pill.pack(side=tk.RIGHT)
+
+            lbl_desc = ctk.CTkLabel(
+                cpad,
+                text=desc_text,
+                text_color="#9CA3AF",
+                font=("Segoe UI", 10),
+                anchor=tk.W,
+                justify=tk.LEFT,
+                wraplength=170 if self.is_compact_mode else 280,
+                cursor="hand2"
+            )
+            lbl_desc.pack(fill=tk.X, pady=(2, 0))
+
+            for w in (card, cpad, top_line, lbl_title, lbl_pill, lbl_desc):
+                w.bind("<Button-1>", lambda e, mv=mode_val: self._select_skill_mode(mv))
+
+            return {
+                "card": card,
+                "title": lbl_title,
+                "pill": lbl_pill,
+                "desc": lbl_desc
+            }
+
+        self._mode_card_smart = _make_mode_card(
             mode_opts_row,
-            text="🎯 Smart Combo (Cooldown Deteksi & Rotasi)",
-            variable=self.var_skill_mode,
-            value="smart_combo",
-            command=self._on_skill_mode_changed,
-            bg="#18191c",
-            fg="#58a6ff",
-            selectcolor="#222428",
-            activebackground="#18191c",
-            activeforeground="#58a6ff",
-            font=("Segoe UI", 9, "bold")
-        ).pack(side=tk.LEFT, padx=(0, 14))
+            "smart_combo",
+            "🎯 Smart Combo",
+            "Cooldown Deteksi & Auto Buff"
+        )
+        self._mode_card_smart["card"].pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
 
-        tk.Radiobutton(
+        self._mode_card_timer = _make_mode_card(
             mode_opts_row,
-            text="⏱️ Timer Interval (Spam berkala)",
-            variable=self.var_skill_mode,
-            value="timer_interval",
-            command=self._on_skill_mode_changed,
-            bg="#18191c",
-            fg="#c9d1d9",
-            selectcolor="#222428",
-            activebackground="#18191c",
-            activeforeground="#c9d1d9",
-            font=("Segoe UI", 9)
-        ).pack(side=tk.LEFT)
-
-        btn_bar = tk.Frame(top_frame, bg="#222428")
-        btn_bar.pack(fill=tk.X, pady=(4, 0))
-
-        btn_save_skill = ModernButton(
-            btn_bar,
-            text="💾 Simpan Skill",
-            font=("Segoe UI", 8, "bold"),
-            bg="#222428",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=30,
-            command=self._save_skill_settings
+            "timer_interval",
+            "⏱️ Timer Interval",
+            "Tekan tombol berkala per detik"
         )
-        btn_save_skill.pack(side=tk.LEFT, padx=(0, 8))
+        self._mode_card_timer["card"].pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        btn_reset_skill = ModernButton(
-            btn_bar,
-            text="🔄 Reset Status",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#30363d",
-            hover_bg="#484f58",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=30,
-            command=self._reset_skill_timers
-        )
-        btn_reset_skill.pack(side=tk.LEFT, padx=(0, 8))
+        btn_bar = ctk.CTkFrame(top_inner, fg_color="transparent")
+        btn_bar.pack(fill=tk.X, pady=(2, 0))
 
-        btn_test_cd = ModernButton(
-            btn_bar,
-            text="🔍 Test Cooldown",
-            font=("Segoe UI", 8, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=30,
-            command=self._test_detect_combo_skills
-        )
-        btn_test_cd.pack(side=tk.LEFT)
+        self._make_obsidian_btn(btn_bar, "💾 Simpan Skill", command=self._save_skill_settings, variant="success", height=30).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(btn_bar, "🔄 Reset Status", command=self._reset_skill_timers, variant="secondary", height=30, bold=False).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(btn_bar, "🔍 Test Cooldown", command=self._test_detect_combo_skills, variant="primary", height=30).pack(side=tk.LEFT)
 
         # -------------------------------------------------------------
         # Target Monster Awareness (Hold skill when no target)
@@ -3050,94 +3265,55 @@ class FarmerGUI(tk.Tk):
         tgt_cfg = skill_cfg.get("target_monster") or DEFAULT_SKILL_CONFIG.get("target_monster", {})
         self.var_target_monster_enabled = tk.BooleanVar(value=tgt_cfg.get("enabled", True))
 
-        target_frame = tk.Frame(
-            container,
-            bg="#222428",
-            highlightthickness=1,
-            highlightbackground="#30363d",
-            bd=0,
-            relief="flat",
-            padx=14,
-            pady=10
+        _, target_inner, _ = self._make_obsidian_card(
+            container, "🎯 DETEKSI TARGET MONSTER", title_color="#F59E0B", bottom_pad=8
         )
-        target_frame.pack(fill=tk.X, pady=(0, 8))
 
-        lbl_target_title = tk.Label(
-            target_frame,
-            text="🎯 DETEKSI TARGET MONSTER",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            fg="#d29922"
-        )
-        lbl_target_title.pack(anchor=tk.W, pady=(0, 6))
-
-        # Row 1: Checkbox + Live Status Badge
-        tgt_r1 = tk.Frame(target_frame, bg="#222428")
+        # Row 1: Switch + Live Status Badge
+        tgt_r1 = ctk.CTkFrame(target_inner, fg_color="transparent")
         tgt_r1.pack(fill=tk.X, pady=(0, 6))
 
-        self.sw_target_en = ModernSwitch(tgt_r1, variable=self.var_target_monster_enabled, command=self._save_skill_settings)
-        self.sw_target_en.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(
-            tgt_r1,
-            text="Tahan skill saat target kosong (Hanya serang saat ada target)",
-            bg="#222428",
-            fg="#58a6ff",
-            font=("Segoe UI", 9, "bold")
-        ).pack(side=tk.LEFT)
+        self.sw_target_en = self._make_obsidian_switch(
+            tgt_r1, variable=self.var_target_monster_enabled, text="Tahan skill saat target kosong",
+            command=self._save_skill_settings, text_color="#60A5FA"
+        )
+        self.sw_target_en.pack(side=tk.LEFT)
 
-        self.lbl_target_monster_live = tk.Label(
+        self.lbl_target_monster_live = ctk.CTkLabel(
             tgt_r1,
             text="[STOPPED]",
-            bg="#18191c",
-            fg="#8b949e",
-            font=("Segoe UI", 8, "bold"),
-            padx=6,
-            pady=2,
-            relief="solid",
-            bd=1
+            fg_color="#0E121A",
+            text_color="#9CA3AF",
+            font=("Consolas", 10, "bold"),
+            corner_radius=6,
+            height=22,
+            padx=8
         )
-        self.lbl_target_monster_live.pack(side=tk.RIGHT, padx=4)
+        self.lbl_target_monster_live.pack(side=tk.RIGHT)
 
         # Row 2: Calibration, Area Info, & Test Button
-        tgt_r2 = tk.Frame(target_frame, bg="#222428")
+        tgt_r2 = ctk.CTkFrame(target_inner, fg_color="transparent")
         tgt_r2.pack(fill=tk.X)
 
-        ModernButton(
-            tgt_r2,
-            text="🎯 Kalibrasi Kotak Target",
-            font=("Segoe UI", 8, "bold"),
-            bg="#222428",
-            btn_bg="#8957e5",
-            hover_bg="#a371f7",
-            corner_radius=6,
-            height=28,
-            command=self.calibrate_target_monster_area
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        self._make_obsidian_btn(
+            tgt_r2, "🎯 Kalibrasi Target", command=self.calibrate_target_monster_area, variant="purple", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
-        self.lbl_target_monster_info = tk.Label(
+        self.lbl_target_monster_info = ctk.CTkLabel(
             tgt_r2,
             text="Kotak: -",
-            bg="#18191c",
-            fg="#8b949e",
-            font=("Consolas", 8),
-            padx=6,
-            pady=2,
-            relief="solid",
-            bd=1
+            fg_color="#0E121A",
+            text_color="#9CA3AF",
+            font=("Consolas", 10),
+            corner_radius=6,
+            height=26,
+            padx=8
         )
-        self.lbl_target_monster_info.pack(side=tk.LEFT, padx=(0, 10))
+        self.lbl_target_monster_info.pack(side=tk.LEFT, padx=(0, 6))
         self._update_target_monster_label()
 
-        ModernButton(
-            tgt_r2,
-            text="🔍 Tes Deteksi Target",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=28,
-            command=self._test_detect_target_monster
+        self._make_obsidian_btn(
+            tgt_r2, "🔍 Tes Target", command=self._test_detect_target_monster, variant="primary", height=28, font_size=10, bold=False
         ).pack(side=tk.LEFT)
 
         # -------------------------------------------------------------
@@ -3148,175 +3324,194 @@ class FarmerGUI(tk.Tk):
         r_cfg = hunt_keys_cfg.get("r", {})
         f_cfg = hunt_keys_cfg.get("f", {})
 
-        self.var_hunt_e_en = tk.BooleanVar(value=e_cfg.get("enabled", True))
+        self.var_hunt_e_en = tk.BooleanVar(value=e_cfg.get("enabled", False))
         self.var_hunt_e_interval = tk.StringVar(value=str(e_cfg.get("interval", 1.5)))
-        self.var_hunt_r_en = tk.BooleanVar(value=r_cfg.get("enabled", True))
+        self.var_hunt_r_en = tk.BooleanVar(value=r_cfg.get("enabled", False))
         self.var_hunt_r_interval = tk.StringVar(value=str(r_cfg.get("interval", 0.8)))
-        self.var_hunt_f_en = tk.BooleanVar(value=f_cfg.get("enabled", True))
+        self.var_hunt_f_en = tk.BooleanVar(value=f_cfg.get("enabled", False))
         self.var_hunt_f_interval = tk.StringVar(value=str(f_cfg.get("interval", 1.0)))
 
-        hunt_frame = tk.Frame(
-            container,
-            bg="#222428",
-            highlightthickness=1,
-            highlightbackground="#30363d",
-            bd=0,
-            relief="flat",
-            padx=14,
-            pady=10
+        _, hunt_inner_card, _ = self._make_obsidian_card(
+            container, "🗡️ AKSI HUNTING DASAR (E / R / F)", title_color="#F59E0B", bottom_pad=8
         )
-        hunt_frame.pack(fill=tk.X, pady=(0, 8))
 
-        lbl_hunt_title = tk.Label(
-            hunt_frame,
-            text="🗡️ AKSI HUNTING DASAR (E / R / F)",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            fg="#d29922"
-        )
-        lbl_hunt_title.pack(anchor=tk.W, pady=(0, 6))
-
-        hunt_inner = tk.Frame(hunt_frame, bg="#222428")
+        hunt_inner = ctk.CTkFrame(hunt_inner_card, fg_color="transparent")
         hunt_inner.pack(fill=tk.X)
 
         def make_hunt_col(parent, label_compact, label_normal, var_en, var_sec, cd_attr_name):
-            col = tk.Frame(parent, bg="#18191c", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=8, pady=6)
+            col = ctk.CTkFrame(parent, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
             col.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=3)
+            cpad = ctk.CTkFrame(col, fg_color="transparent")
+            cpad.pack(fill=tk.X, padx=8, pady=6)
 
             cb_text = label_compact if self.is_compact_mode else label_normal
-            cb = tk.Checkbutton(
-                col,
+            cb = ctk.CTkCheckBox(
+                cpad,
                 text=cb_text,
                 variable=var_en,
-                bg="#18191c",
-                fg="#58a6ff",
-                selectcolor="#222428",
-                activebackground="#18191c",
-                activeforeground="#58a6ff",
-                font=("Segoe UI", 8, "bold")
+                command=lambda: self._apply_skill_gui_to_config(save_to_disk=True),
+                checkbox_width=16,
+                checkbox_height=16,
+                corner_radius=4,
+                fg_color="#3B82F6",
+                hover_color="#2563EB",
+                border_color="#4B5563",
+                text_color="#60A5FA",
+                font=("Segoe UI", 10, "bold"),
+                width=40
             )
             cb.pack(side=tk.LEFT, padx=(0, 4))
             self._responsive_checkbuttons.append((cb, label_compact, label_normal))
 
-            ent = tk.Entry(col, textvariable=var_sec, width=4, bg="#0d1117", fg="#e1e2e6", insertbackground="#fff", font=("Consolas", 8), relief="solid", bd=1)
-            ent.pack(side=tk.LEFT, padx=(0, 3))
+            ent = self._make_obsidian_entry(cpad, width=42, textvariable=var_sec, font_color="#F3F4F6")
+            ent.configure(height=24)
+            ent.pack(side=tk.LEFT, padx=(0, 2))
 
-            lbl_sec = tk.Label(col, text="s", bg="#18191c", fg="#8b949e", font=("Segoe UI", 8))
-            lbl_sec.pack(side=tk.LEFT, padx=(0, 3))
+            ctk.CTkLabel(cpad, text="s", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT, padx=(0, 4))
 
-            lbl_cd = tk.Label(col, text="-", bg="#18191c", fg="#8b949e", font=("Consolas", 8, "bold"), width=5, anchor=tk.W)
+            lbl_cd = ctk.CTkLabel(cpad, text="-", text_color="#9CA3AF", font=("Consolas", 10, "bold"), width=32, anchor=tk.W)
             lbl_cd.pack(side=tk.LEFT)
             setattr(self, cd_attr_name, lbl_cd)
 
-        make_hunt_col(hunt_inner, "🎯 E", "🎯 Target (E)", self.var_hunt_e_en, self.var_hunt_e_interval, "lbl_hunt_e_cd")
-        make_hunt_col(hunt_inner, "⚔️ R", "⚔️ Serang (R)", self.var_hunt_r_en, self.var_hunt_r_interval, "lbl_hunt_r_cd")
-        make_hunt_col(hunt_inner, "📦 F", "📦 Pick Loot (F)", self.var_hunt_f_en, self.var_hunt_f_interval, "lbl_hunt_f_cd")
+        make_hunt_col(hunt_inner, "E", "🎯 E", self.var_hunt_e_en, self.var_hunt_e_interval, "lbl_hunt_e_cd")
+        make_hunt_col(hunt_inner, "R", "⚔️ R", self.var_hunt_r_en, self.var_hunt_r_interval, "lbl_hunt_r_cd")
+        make_hunt_col(hunt_inner, "F", "📦 F", self.var_hunt_f_en, self.var_hunt_f_interval, "lbl_hunt_f_cd")
 
         # Body container
-        self.skill_body_container = tk.Frame(container, bg="#222428")
+        self.skill_body_container = ctk.CTkFrame(container, fg_color="transparent")
         self.skill_body_container.pack(fill=tk.BOTH, expand=True)
 
         # -------------------------------------------------------------
         # 1. SMART COMBO MODE VIEW (Combo Serang & Auto Buff)
         # -------------------------------------------------------------
-        self.frame_combo_mode = tk.Frame(self.skill_body_container, bg="#222428")
+        self.frame_combo_mode = ctk.CTkFrame(self.skill_body_container, fg_color="transparent")
 
-        self.combo_notebook = ttk.Notebook(self.frame_combo_mode)
-        self.tab_combo_attack = tk.Frame(self.combo_notebook, bg="#222428")
-        self.tab_combo_buff = tk.Frame(self.combo_notebook, bg="#222428")
-        self.combo_notebook.add(self.tab_combo_attack, text=" ⚔️ Combo Skill Serang ")
-        self.combo_notebook.add(self.tab_combo_buff, text=" 🛡️ Auto Buff (Floating Bar) ")
+        self.combo_notebook = ctk.CTkTabview(
+            self.frame_combo_mode,
+            fg_color="#131822",
+            border_width=1,
+            border_color="#1F2937",
+            corner_radius=10,
+            segmented_button_fg_color="#0B0E14",
+            segmented_button_selected_color="#3B82F6",
+            segmented_button_selected_hover_color="#2563EB",
+            segmented_button_unselected_color="#0E121A",
+            segmented_button_unselected_hover_color="#1A2230",
+            text_color="#F3F4F6"
+        )
         self.combo_notebook.pack(fill=tk.BOTH, expand=True)
+        self.tab_combo_attack = self.combo_notebook.add("⚔️ Combo Skill Serang")
+        self.tab_combo_buff = self.combo_notebook.add("🛡️ Auto Buff (Floating Bar)")
 
         # --- SUB-TAB 1: COMBO SERANG ---
-        combo_bar_ctrl = tk.Frame(self.tab_combo_attack, bg="#18191c", padx=12, pady=10, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
+        combo_bar_ctrl = ctk.CTkFrame(
+            self.tab_combo_attack, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
         combo_bar_ctrl.pack(fill=tk.X, pady=(0, 8))
+        cbar_pad = ctk.CTkFrame(combo_bar_ctrl, fg_color="transparent")
+        cbar_pad.pack(fill=tk.X, padx=10, pady=8)
 
-        # Row 1: Kalibrasi bar & label info
-        cbar_r1 = tk.Frame(combo_bar_ctrl, bg="#18191c")
-        cbar_r1.pack(fill=tk.X, pady=(0, 6))
+        qbar_cfg = skill_cfg.get("quickslot_bar", {}) or {}
+        init_ori = str(qbar_cfg.get("orientation", "")).lower().strip()
+        if not init_ori:
+            init_ori = "vertical" if (int(qbar_cfg.get("cols", 10)) == 2 and int(qbar_cfg.get("rows", 2)) == 10) else "horizontal"
+        self.var_quickslot_orientation = tk.StringVar(value=init_ori)
 
-        ModernButton(
-            cbar_r1,
-            text="🎯 Kalibrasi Bar Skill",
-            font=("Segoe UI", 8, "bold"),
-            bg="#18191c",
-            btn_bg="#8957e5",
-            hover_bg="#a371f7",
-            corner_radius=6,
-            height=28,
-            command=self.calibrate_quickslot_bar
+        # Row 0: Orientasi Bar Skill (Horizontal vs Vertical - Issue #28)
+        cbar_r0 = ctk.CTkFrame(cbar_pad, fg_color="transparent")
+        cbar_r0.pack(fill=tk.X, pady=(0, 6))
+
+        ctk.CTkLabel(
+            cbar_r0, text="Orientasi Bar:", text_color="#F59E0B", font=("Segoe UI", 10, "bold")
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        ctk.CTkRadioButton(
+            cbar_r0,
+            text="↔️ Horizontal (1-0 Atas)",
+            variable=self.var_quickslot_orientation,
+            value="horizontal",
+            command=self._on_quickslot_orientation_changed,
+            radiobutton_width=14,
+            radiobutton_height=14,
+            fg_color="#3B82F6",
+            hover_color="#60A5FA",
+            border_color="#4B5563",
+            text_color="#F3F4F6",
+            font=("Segoe UI", 10, "bold")
         ).pack(side=tk.LEFT, padx=(0, 10))
 
-        self.lbl_quickslot_bar_info = tk.Label(
+        ctk.CTkRadioButton(
+            cbar_r0,
+            text="↕️ Vertikal (1-0 Kanan)",
+            variable=self.var_quickslot_orientation,
+            value="vertical",
+            command=self._on_quickslot_orientation_changed,
+            radiobutton_width=14,
+            radiobutton_height=14,
+            fg_color="#3B82F6",
+            hover_color="#60A5FA",
+            border_color="#4B5563",
+            text_color="#F3F4F6",
+            font=("Segoe UI", 10, "bold")
+        ).pack(side=tk.LEFT)
+
+        # Row 1: Kalibrasi bar & label info
+        cbar_r1 = ctk.CTkFrame(cbar_pad, fg_color="transparent")
+        cbar_r1.pack(fill=tk.X, pady=(0, 6))
+
+        self._make_obsidian_btn(
+            cbar_r1, "🎯 Kalibrasi Bar Skill", command=self.calibrate_quickslot_bar, variant="purple", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 8))
+
+        self.lbl_quickslot_bar_info = ctk.CTkLabel(
             cbar_r1,
             text="Bar: -",
-            bg="#161b22",
-            fg="#8b949e",
-            font=("Consolas", 8),
-            padx=6,
-            pady=2,
-            relief="solid",
-            bd=1
+            fg_color="#131822",
+            text_color="#9CA3AF",
+            font=("Consolas", 10),
+            corner_radius=6,
+            height=26,
+            padx=8
         )
         self.lbl_quickslot_bar_info.pack(side=tk.LEFT)
         self._update_quickslot_bar_label()
 
         # Row 2: Tambah skill & interval
-        cbar_r2 = tk.Frame(combo_bar_ctrl, bg="#18191c")
+        cbar_r2 = ctk.CTkFrame(cbar_pad, fg_color="transparent")
         cbar_r2.pack(fill=tk.X)
 
-        ModernButton(
-            cbar_r2,
-            text="➕ Tambah Skill",
-            font=("Segoe UI", 8, "bold"),
-            bg="#18191c",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=28,
-            command=self._add_combo_skill
+        self._make_obsidian_btn(
+            cbar_r2, "➕ Tambah Skill", command=self._add_combo_skill, variant="success", height=28, font_size=10
         ).pack(side=tk.LEFT, padx=(0, 10))
 
-        tk.Label(
-            cbar_r2,
-            text="Interval Cek (detik):",
-            bg="#18191c",
-            fg="#8b949e",
-            font=("Segoe UI", 8)
+        ctk.CTkLabel(
+            cbar_r2, text="Interval Cek (detik):", text_color="#9CA3AF", font=("Segoe UI", 10)
         ).pack(side=tk.LEFT, padx=(0, 4))
 
-        tk.Entry(
-            cbar_r2,
-            textvariable=self.var_skill_combo_interval,
-            width=5,
-            bg="#0d1117",
-            fg="#e1e2e6",
-            insertbackground="#ffffff",
-            font=("Consolas", 8),
-            relief="solid",
-            bd=1
-        ).pack(side=tk.LEFT)
+        ent_cint = self._make_obsidian_entry(cbar_r2, width=54, textvariable=self.var_skill_combo_interval, font_color="#F3F4F6")
+        ent_cint.configure(height=26)
+        ent_cint.pack(side=tk.LEFT)
 
-        guide_lbl = tk.Label(
+        ctk.CTkLabel(
             self.tab_combo_attack,
-            text="💡 Rotasi combo dicek berurutan (1 ➔ 2 ➔ 3...). Jika skill Cooldown (gelap), otomatis dilewati ke skill berikutnya.",
-            bg="#222428",
-            fg="#7ee787",
-            font=("Segoe UI", 8, "italic")
+            text="💡 Rotasi combo dicek berurutan (1 ➔ 2 ➔ 3...). Skill Cooldown (gelap) otomatis dilewati.",
+            text_color="#10B981",
+            font=("Segoe UI", 10, "italic"),
+            anchor=tk.W,
+            wraplength=360 if self.is_compact_mode else 620
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        self.frame_combo_list = ctk.CTkScrollableFrame(
+            self.tab_combo_attack,
+            fg_color="#0B0E14",
+            corner_radius=8,
+            border_width=1,
+            border_color="#1F2937",
+            height=280,
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
         )
-        guide_lbl.pack(anchor=tk.W, pady=(0, 6))
-
-        canvas_combo = tk.Canvas(self.tab_combo_attack, bg="#222428", highlightthickness=0)
-        scroll_combo = tk.Scrollbar(self.tab_combo_attack, orient="vertical", command=canvas_combo.yview)
-        self.frame_combo_list = tk.Frame(canvas_combo, bg="#222428")
-
-        self.frame_combo_list.bind("<Configure>", lambda e: canvas_combo.configure(scrollregion=canvas_combo.bbox("all")))
-        canvas_combo.create_window((0, 0), window=self.frame_combo_list, anchor="nw")
-        canvas_combo.configure(yscrollcommand=scroll_combo.set)
-
-        canvas_combo.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll_combo.pack(side=tk.RIGHT, fill=tk.Y)
+        self.frame_combo_list.pack(fill=tk.BOTH, expand=True)
 
         self._combo_thumbnails = []
         self._combo_row_vars = []
@@ -3327,116 +3522,80 @@ class FarmerGUI(tk.Tk):
         self.var_buff_enabled = tk.BooleanVar(value=buffs_cfg.get("enabled", True))
         self.var_buff_check_interval = tk.StringVar(value=str(buffs_cfg.get("check_interval_sec", 0.5)))
 
-        buff_bar_ctrl = tk.Frame(self.tab_combo_buff, bg="#18191c", padx=12, pady=10, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
+        buff_bar_ctrl = ctk.CTkFrame(
+            self.tab_combo_buff, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
         buff_bar_ctrl.pack(fill=tk.X, pady=(0, 8))
+        bbar_pad = ctk.CTkFrame(buff_bar_ctrl, fg_color="transparent")
+        bbar_pad.pack(fill=tk.X, padx=10, pady=8)
 
-        # Row 1: Checkbox & Calibration & Area Info
-        bbar_r1 = tk.Frame(buff_bar_ctrl, bg="#18191c")
+        # Row 1: Switch & Calibration & Area Info
+        bbar_r1 = ctk.CTkFrame(bbar_pad, fg_color="transparent")
         bbar_r1.pack(fill=tk.X, pady=(0, 6))
 
-        self.sw_buff_en = ModernSwitch(bbar_r1, variable=self.var_buff_enabled, command=self._save_skill_settings, bg="#18191c")
+        self.sw_buff_en = self._make_obsidian_switch(
+            bbar_r1, variable=self.var_buff_enabled, text="🛡️ Aktifkan Auto Buff",
+            command=self._save_skill_settings, text_color="#10B981"
+        )
         self.sw_buff_en.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(
-            bbar_r1,
-            text="🛡️ Aktifkan Auto Buff",
-            bg="#18191c",
-            fg="#7ee787",
-            font=("Segoe UI", 9, "bold")
-        ).pack(side=tk.LEFT, padx=(0, 10))
 
-        ModernButton(
-            bbar_r1,
-            text="🎯 Kalibrasi Area Buff",
-            font=("Segoe UI", 8, "bold"),
-            bg="#18191c",
-            btn_bg="#8957e5",
-            hover_bg="#a371f7",
-            corner_radius=6,
-            height=28,
-            command=self.calibrate_floating_buff_area
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        self._make_obsidian_btn(
+            bbar_r1, "🎯 Kalibrasi Area Buff", command=self.calibrate_floating_buff_area, variant="purple", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
 
-        self.lbl_floating_buff_info = tk.Label(
+        self.lbl_floating_buff_info = ctk.CTkLabel(
             bbar_r1,
             text="Area Buff: -",
-            bg="#161b22",
-            fg="#8b949e",
-            font=("Consolas", 8),
-            padx=6,
-            pady=2,
-            relief="solid",
-            bd=1
+            fg_color="#131822",
+            text_color="#9CA3AF",
+            font=("Consolas", 10),
+            corner_radius=6,
+            height=26,
+            padx=8
         )
         self.lbl_floating_buff_info.pack(side=tk.LEFT)
         self._update_floating_buff_label()
 
         # Row 2: Tambah buff, interval & test
-        bbar_r2 = tk.Frame(buff_bar_ctrl, bg="#18191c")
+        bbar_r2 = ctk.CTkFrame(bbar_pad, fg_color="transparent")
         bbar_r2.pack(fill=tk.X)
 
-        ModernButton(
-            bbar_r2,
-            text="➕ Tambah Buff",
-            font=("Segoe UI", 8, "bold"),
-            bg="#18191c",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=28,
-            command=self._add_buff_item
+        self._make_obsidian_btn(
+            bbar_r2, "➕ Tambah Buff", command=self._add_buff_item, variant="success", height=28, font_size=10
         ).pack(side=tk.LEFT, padx=(0, 8))
 
-        tk.Label(
-            bbar_r2,
-            text="Interval (s):",
-            bg="#18191c",
-            fg="#8b949e",
-            font=("Segoe UI", 8)
-        ).pack(side=tk.LEFT, padx=(0, 2))
+        ctk.CTkLabel(
+            bbar_r2, text="Interval (s):", text_color="#9CA3AF", font=("Segoe UI", 10)
+        ).pack(side=tk.LEFT, padx=(0, 4))
 
-        tk.Entry(
-            bbar_r2,
-            textvariable=self.var_buff_check_interval,
-            width=5,
-            bg="#0d1117",
-            fg="#e1e2e6",
-            insertbackground="#ffffff",
-            font=("Consolas", 8),
-            relief="solid",
-            bd=1
-        ).pack(side=tk.LEFT, padx=(0, 8))
+        ent_bint = self._make_obsidian_entry(bbar_r2, width=52, textvariable=self.var_buff_check_interval, font_color="#F3F4F6")
+        ent_bint.configure(height=26)
+        ent_bint.pack(side=tk.LEFT, padx=(0, 8))
 
-        ModernButton(
-            bbar_r2,
-            text="🔍 Tes Deteksi Buff",
-            font=("Segoe UI", 8),
-            bg="#18191c",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=28,
-            command=self._test_detect_buffs
+        self._make_obsidian_btn(
+            bbar_r2, "🔍 Tes Buff", command=self._test_detect_buffs, variant="primary", height=28, font_size=10, bold=False
         ).pack(side=tk.LEFT)
 
-        buff_guide_lbl = tk.Label(
+        ctk.CTkLabel(
             self.tab_combo_buff,
-            text="💡 Macro memonitor icon di Floating Buff Area. Jika icon buff hilang dari layar (durasi habis), skill buff otomatis di-cast ulang.",
-            bg="#222428",
-            fg="#7ee787",
-            font=("Segoe UI", 8, "italic")
+            text="💡 Monitor icon di Floating Buff Area. Jika icon hilang (durasi habis), buff otomatis di-cast ulang.",
+            text_color="#10B981",
+            font=("Segoe UI", 10, "italic"),
+            anchor=tk.W,
+            wraplength=360 if self.is_compact_mode else 620
+        ).pack(fill=tk.X, pady=(0, 6))
+
+        self.frame_buff_list = ctk.CTkScrollableFrame(
+            self.tab_combo_buff,
+            fg_color="#0B0E14",
+            corner_radius=8,
+            border_width=1,
+            border_color="#1F2937",
+            height=280,
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
         )
-        buff_guide_lbl.pack(anchor=tk.W, pady=(0, 6))
-
-        canvas_buff = tk.Canvas(self.tab_combo_buff, bg="#222428", highlightthickness=0)
-        scroll_buff = tk.Scrollbar(self.tab_combo_buff, orient="vertical", command=canvas_buff.yview)
-        self.frame_buff_list = tk.Frame(canvas_buff, bg="#222428")
-
-        self.frame_buff_list.bind("<Configure>", lambda e: canvas_buff.configure(scrollregion=canvas_buff.bbox("all")))
-        canvas_buff.create_window((0, 0), window=self.frame_buff_list, anchor="nw")
-        canvas_buff.configure(yscrollcommand=scroll_buff.set)
-
-        canvas_buff.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll_buff.pack(side=tk.RIGHT, fill=tk.Y)
+        self.frame_buff_list.pack(fill=tk.BOTH, expand=True)
 
         self._buff_thumbnails = []
         self._buff_row_vars = []
@@ -3445,77 +3604,65 @@ class FarmerGUI(tk.Tk):
         # -------------------------------------------------------------
         # 2. TIMER INTERVAL MODE VIEW
         # -------------------------------------------------------------
-        self.frame_timer_mode = tk.Frame(self.skill_body_container, bg="#222428")
-
-        canvas_timer = tk.Canvas(self.frame_timer_mode, bg="#222428", highlightthickness=0)
-        scroll_timer = tk.Scrollbar(self.frame_timer_mode, orient="vertical", command=canvas_timer.yview)
-        scrollable_timer_frame = tk.Frame(canvas_timer, bg="#222428")
-
-        scrollable_timer_frame.bind("<Configure>", lambda e: canvas_timer.configure(scrollregion=canvas_timer.bbox("all")))
-        canvas_timer.create_window((0, 0), window=scrollable_timer_frame, anchor="nw")
-        canvas_timer.configure(yscrollcommand=scroll_timer.set)
-
-        canvas_timer.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        scroll_timer.pack(side=tk.RIGHT, fill=tk.Y)
+        self.frame_timer_mode = ctk.CTkFrame(self.skill_body_container, fg_color="transparent")
 
         self.skill_vars = {}
         keys_cfg = skill_cfg.get("keys", {})
 
         def make_section(title, pairs):
-            sec_frame = tk.Frame(scrollable_timer_frame, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=12, pady=10)
-            sec_frame.pack(fill=tk.X, pady=(0, 8))
+            _, sec_inner, _ = self._make_obsidian_card(
+                self.frame_timer_mode, f"⏱️ {title.upper()}", title_color="#F59E0B", bottom_pad=8
+            )
 
-            tk.Label(
-                sec_frame,
-                text=f"⏱️ {title.upper()}",
-                bg="#222428",
-                fg="#d29922",
-                font=("Segoe UI", 9, "bold")
-            ).pack(anchor=tk.W, pady=(0, 6))
+            cols_wrap = ctk.CTkFrame(sec_inner, fg_color="transparent")
+            cols_wrap.pack(fill=tk.X)
 
-            col_left = tk.Frame(sec_frame, bg="#222428")
-            col_left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
-            col_right = tk.Frame(sec_frame, bg="#222428")
+            col_left = ctk.CTkFrame(cols_wrap, fg_color="transparent")
+            col_left.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
+            col_right = ctk.CTkFrame(cols_wrap, fg_color="transparent")
             col_right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
             def add_header(parent):
-                hdr = tk.Frame(parent, bg="#222428", pady=2)
-                hdr.pack(fill=tk.X)
-                tk.Label(hdr, text="Key", bg="#222428", fg="#8b949e", font=("Segoe UI", 8, "bold"), width=5, anchor=tk.W).pack(side=tk.LEFT)
-                tk.Label(hdr, text="Detik", bg="#222428", fg="#8b949e", font=("Segoe UI", 8, "bold"), width=9, anchor=tk.W).pack(side=tk.LEFT)
-                tk.Label(hdr, text="Countdown", bg="#222428", fg="#58a6ff", font=("Segoe UI", 8, "bold"), width=10, anchor=tk.W).pack(side=tk.LEFT)
+                hdr = ctk.CTkFrame(parent, fg_color="transparent")
+                hdr.pack(fill=tk.X, pady=(0, 2))
+                ctk.CTkLabel(hdr, text="Key", text_color="#9CA3AF", font=("Segoe UI", 10, "bold"), width=42, anchor=tk.W).pack(side=tk.LEFT, padx=(6, 0))
+                ctk.CTkLabel(hdr, text="Detik", text_color="#9CA3AF", font=("Segoe UI", 10, "bold"), width=62, anchor=tk.W).pack(side=tk.LEFT)
+                ctk.CTkLabel(hdr, text="Status", text_color="#60A5FA", font=("Segoe UI", 10, "bold"), anchor=tk.W).pack(side=tk.LEFT)
 
             add_header(col_left)
             add_header(col_right)
 
             def add_key_row(parent, key_name):
-                row = tk.Frame(parent, bg="#18191c", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=6, pady=3)
+                row = ctk.CTkFrame(parent, fg_color="#0E121A", corner_radius=6, border_width=1, border_color="#1F2937")
                 row.pack(fill=tk.X, pady=2)
+                rpad = ctk.CTkFrame(row, fg_color="transparent")
+                rpad.pack(fill=tk.X, padx=6, pady=4)
 
                 k_info = keys_cfg.get(key_name, {})
                 var_en = tk.BooleanVar(value=k_info.get("enabled", False))
                 var_sec = tk.StringVar(value=str(k_info.get("interval", 10.0)))
 
-                cb = tk.Checkbutton(
-                    row,
-                    text=f"{key_name.upper()}",
+                cb = ctk.CTkCheckBox(
+                    rpad,
+                    text=key_name.upper(),
                     variable=var_en,
-                    bg="#18191c",
-                    fg="#e1e2e6",
-                    selectcolor="#222428",
-                    activebackground="#18191c",
-                    activeforeground="#58a6ff",
-                    font=("Segoe UI", 9, "bold"),
-                    width=4,
-                    anchor=tk.W
+                    checkbox_width=16,
+                    checkbox_height=16,
+                    corner_radius=4,
+                    fg_color="#3B82F6",
+                    hover_color="#2563EB",
+                    border_color="#4B5563",
+                    text_color="#F3F4F6",
+                    font=("Consolas", 10, "bold"),
+                    width=50
                 )
                 cb.pack(side=tk.LEFT)
 
-                tk.Label(row, text="Sec:", bg="#18191c", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT, padx=(2, 2))
-                entry = tk.Entry(row, textvariable=var_sec, bg="#0d1117", fg="#e1e2e6", insertbackground="#ffffff", width=6, font=("Consolas", 9), relief="solid", bd=1)
-                entry.pack(side=tk.LEFT, padx=(0, 6))
+                entry = self._make_obsidian_entry(rpad, width=52, textvariable=var_sec, font_color="#F3F4F6")
+                entry.configure(height=24)
+                entry.pack(side=tk.LEFT, padx=(4, 6))
 
-                lbl_countdown = tk.Label(row, text="-", bg="#18191c", fg="#8b949e", font=("Consolas", 9, "bold"), width=8, anchor=tk.W)
+                lbl_countdown = ctk.CTkLabel(rpad, text="-", text_color="#9CA3AF", font=("Consolas", 10, "bold"), anchor=tk.W)
                 lbl_countdown.pack(side=tk.LEFT)
 
                 self.skill_vars[key_name] = {
@@ -3552,39 +3699,161 @@ class FarmerGUI(tk.Tk):
         # Start countdown / status updater
         self.after(100, self._update_skill_countdowns)
 
+    def _select_skill_mode(self, mode_val: str):
+        if hasattr(self, "var_skill_mode"):
+            self.var_skill_mode.set(mode_val)
+        self._on_skill_mode_changed()
+        if "auto_skill" not in self.config.data:
+            self.config.data["auto_skill"] = dict(DEFAULT_SKILL_CONFIG)
+        self.config.data["auto_skill"]["mode"] = mode_val
+        self.config.save()
+
     def _on_skill_mode_changed(self):
-        mode = self.var_skill_mode.get()
-        if mode == "smart_combo":
+        mode = self.var_skill_mode.get() if hasattr(self, "var_skill_mode") else "smart_combo"
+        is_smart = (mode == "smart_combo")
+
+        # Update Segmented Mode Cards styling (#30 + #31 Obsidian)
+        if hasattr(self, "_mode_card_smart") and hasattr(self, "_mode_card_timer"):
+            cards = [
+                (self._mode_card_smart, is_smart),
+                (self._mode_card_timer, not is_smart)
+            ]
+            for c_dict, active in cards:
+                card_bg = "#132540" if active else "#131822"
+                border_col = "#3B82F6" if active else "#1F2937"
+                border_w = 2 if active else 1
+                title_fg = "#FFFFFF" if active else "#9CA3AF"
+                desc_fg = "#93C5FD" if active else "#6B7280"
+                pill_text = "✓ AKTIF" if active else "Nonaktif"
+                pill_bg = "#10B981" if active else "#1A2230"
+                pill_fg = "#FFFFFF" if active else "#6B7280"
+
+                c_dict["card"].configure(fg_color=card_bg, border_color=border_col, border_width=border_w)
+                c_dict["title"].configure(text_color=title_fg)
+                c_dict["desc"].configure(text_color=desc_fg)
+                c_dict["pill"].configure(text=pill_text, fg_color=pill_bg, text_color=pill_fg)
+
+        if hasattr(self, "lbl_skill_mode_active_badge"):
+            if is_smart:
+                self.lbl_skill_mode_active_badge.configure(text="● AKTIF: SMART COMBO", fg_color="#3B82F6", text_color="#FFFFFF")
+            else:
+                self.lbl_skill_mode_active_badge.configure(text="● AKTIF: TIMER INTERVAL", fg_color="#8B5CF6", text_color="#FFFFFF")
+
+        if is_smart:
             self.frame_timer_mode.pack_forget()
             self.frame_combo_mode.pack(fill=tk.BOTH, expand=True)
         else:
             self.frame_combo_mode.pack_forget()
             self.frame_timer_mode.pack(fill=tk.BOTH, expand=True)
 
+    def _get_quickslot_orientation(self) -> str:
+        if hasattr(self, "var_quickslot_orientation"):
+            val = str(self.var_quickslot_orientation.get()).lower().strip()
+            if val in ("horizontal", "vertical"):
+                return val
+        bar = self.config.get("auto_skill", {}).get("quickslot_bar", {}) or {}
+        ori = str(bar.get("orientation", "")).lower().strip()
+        if ori in ("horizontal", "vertical"):
+            return ori
+        return "vertical" if (int(bar.get("cols", 10)) == 2 and int(bar.get("rows", 2)) == 10) else "horizontal"
+
+    def _get_slot_options_for_orientation(self, orientation: str) -> List[str]:
+        if orientation == "vertical":
+            top_prefix = "Kanan"
+            bot_prefix = "Kiri"
+        else:
+            top_prefix = "Atas"
+            bot_prefix = "Bawah"
+
+        opts = []
+        for i in range(1, 11):
+            k = i if i < 10 else 0
+            opts.append(f"{top_prefix}: Slot {i} ({k})")
+        for i in range(1, 11):
+            opts.append(f"{bot_prefix}: Slot F{i}")
+        opts.append("Custom Area")
+        return opts
+
+    def _format_slot_str_for_orientation(self, slot_str: str, slot_index: int, hotkey: str, orientation: str) -> str:
+        s = str(slot_str or "").strip()
+        if s == "Custom Area":
+            return "Custom Area"
+        group_idx, slot_pos = parse_slot_info(s, hotkey)
+        slot_num = slot_pos + 1
+        if orientation == "vertical":
+            top_prefix, bot_prefix = "Kanan", "Kiri"
+        else:
+            top_prefix, bot_prefix = "Atas", "Bawah"
+
+        if group_idx == 1:
+            return f"{bot_prefix}: Slot F{slot_num}"
+        num_k = slot_num if slot_num < 10 else 0
+        return f"{top_prefix}: Slot {slot_num} ({num_k})"
+
+    def _on_quickslot_orientation_changed(self):
+        self._apply_skill_gui_to_config(save_to_disk=False)
+        ori = self._get_quickslot_orientation()
+        auto_skill = self.config.data.setdefault("auto_skill", dict(DEFAULT_SKILL_CONFIG))
+        bar = auto_skill.setdefault("quickslot_bar", dict(DEFAULT_SKILL_CONFIG["quickslot_bar"]))
+        bar["orientation"] = ori
+        if ori == "vertical":
+            bar["cols"] = 2
+            bar["rows"] = 10
+        else:
+            bar["cols"] = 10
+            bar["rows"] = 2
+
+        # Convert existing combo & buff slot labels cleanly to match selected orientation
+        for item in auto_skill.get("combo_list", []):
+            item["slot_str"] = self._format_slot_str_for_orientation(
+                item.get("slot_str", ""), item.get("slot_index", 1), item.get("hotkey", ""), ori
+            )
+        for item in auto_skill.get("buffs", {}).get("list", []):
+            item["slot_str"] = self._format_slot_str_for_orientation(
+                item.get("slot_str", ""), item.get("slot_index", 1), item.get("hotkey", ""), ori
+            )
+
+        self.config.save()
+        self._update_quickslot_bar_label()
+        self._render_combo_items()
+        self._render_buff_items()
+
+        ori_label = "Vertikal (2x10, 1-0 Kanan)" if ori == "vertical" else "Horizontal (10x2, 1-0 Atas)"
+        self.append_log(f"⚡ [Auto Skill] Orientasi Bar Quickslot diatur ke: {ori_label}.")
+        self.show_toast(f"Orientasi Bar: {ori_label}", level="info")
+
     def _update_quickslot_bar_label(self):
         bar = self.config.get("auto_skill", {}).get("quickslot_bar", {})
+        ori = self._get_quickslot_orientation()
+        if ori == "vertical":
+            mode_tag = "Vertikal 2x10 (1-0 Kanan)"
+        else:
+            mode_tag = "Horizontal 10x2 (1-0 Atas)"
         if bar and "x" in bar:
-            self.lbl_quickslot_bar_info.config(
-                text=f"Bar 2x10 Slot: X={bar.get('x')} Y={bar.get('y')} W={bar.get('w')} H={bar.get('h')}",
-                fg="#3fb950"
+            self.lbl_quickslot_bar_info.configure(
+                text=f"Bar {mode_tag}: X={bar.get('x')} Y={bar.get('y')} W={bar.get('w')} H={bar.get('h')}",
+                text_color="#10B981"
             )
         else:
-            self.lbl_quickslot_bar_info.config(
-                text="Bar 2x10 Slot: Belum Dikalibrasi",
-                fg="#f85149"
+            self.lbl_quickslot_bar_info.configure(
+                text=f"Bar {mode_tag}: Belum Dikalibrasi",
+                text_color="#EF4444"
             )
 
     def _add_combo_skill(self):
         self._apply_skill_gui_to_config(save_to_disk=False)
+        ori = self._get_quickslot_orientation()
+        top_prefix = "Kanan" if ori == "vertical" else "Atas"
+        bot_prefix = "Kiri" if ori == "vertical" else "Bawah"
         combo_list = self.config.data.setdefault("auto_skill", {}).setdefault("combo_list", [])
         new_idx = len(combo_list) + 1
         if new_idx <= 10:
             num_k = new_idx if new_idx < 10 else 0
-            default_slot_str = f"Atas: Slot {new_idx} ({num_k})"
+            default_slot_str = f"{top_prefix}: Slot {new_idx} ({num_k})"
             default_hk = str(num_k)
         else:
             f_num = min(10, new_idx - 10)
-            default_slot_str = f"Bawah: Slot F{f_num}"
+            default_slot_str = f"{bot_prefix}: Slot F{f_num}"
             default_hk = f"f{f_num}"
 
         combo_list.append({
@@ -3627,225 +3896,165 @@ class FarmerGUI(tk.Tk):
 
         combo_list = self.config.get("auto_skill", {}).get("combo_list", [])
         if not combo_list:
-            empty_lbl = tk.Label(
+            ctk.CTkLabel(
                 self.frame_combo_list,
-                text="Belum ada skill dalam combo list.\nKlik tombol '➕ Tambah Skill ke Combo' di atas untuk memulai.",
-                bg="#222428",
-                fg="#8b949e",
-                font=("Segoe UI", 10),
-                pady=20
-            )
-            empty_lbl.pack()
+                text="Belum ada skill dalam combo list.\nKlik tombol '➕ Tambah Skill' di atas untuk memulai.",
+                text_color="#9CA3AF",
+                font=("Segoe UI", 11)
+            ).pack(pady=24, padx=10)
             return
 
         hotkey_options = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "e", "r", "f",
                           "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"]
-        slot_options = [
-            "Atas: Slot 1 (1)",
-            "Atas: Slot 2 (2)",
-            "Atas: Slot 3 (3)",
-            "Atas: Slot 4 (4)",
-            "Atas: Slot 5 (5)",
-            "Atas: Slot 6 (6)",
-            "Atas: Slot 7 (7)",
-            "Atas: Slot 8 (8)",
-            "Atas: Slot 9 (9)",
-            "Atas: Slot 10 (0)",
-            "Bawah: Slot F1",
-            "Bawah: Slot F2",
-            "Bawah: Slot F3",
-            "Bawah: Slot F4",
-            "Bawah: Slot F5",
-            "Bawah: Slot F6",
-            "Bawah: Slot F7",
-            "Bawah: Slot F8",
-            "Bawah: Slot F9",
-            "Bawah: Slot F10",
-            "Custom Area"
-        ]
+        ori = self._get_quickslot_orientation()
+        slot_options = self._get_slot_options_for_orientation(ori)
 
         for idx, item in enumerate(combo_list):
-            card = tk.Frame(
+            card = ctk.CTkFrame(
                 self.frame_combo_list,
-                bg="#1e1f22",
-                highlightthickness=1,
-                highlightbackground="#30363d",
-                bd=0,
-                relief="flat",
-                padx=10,
-                pady=8
+                fg_color="#161C28",
+                corner_radius=8,
+                border_width=1,
+                border_color="#1F2937"
             )
-            card.pack(fill=tk.X, pady=(0, 6))
+            card.pack(fill=tk.X, padx=4, pady=(0, 6))
+            cpad = ctk.CTkFrame(card, fg_color="transparent")
+            cpad.pack(fill=tk.X, padx=10, pady=8)
 
             tpl_path = item.get("template_path", "")
 
             # Header row: Title + Buttons (Up, Down, Delete) + Status badge
-            hdr = tk.Frame(card, bg="#1e1f22")
+            hdr = ctk.CTkFrame(cpad, fg_color="transparent")
             hdr.pack(fill=tk.X, pady=(0, 6))
 
-            lbl_title = tk.Label(
+            ctk.CTkLabel(
                 hdr,
                 text=f"⚔️ #{idx + 1} • {item.get('name', f'Skill {idx+1}')}",
-                bg="#1e1f22",
-                fg="#58a6ff",
-                font=("Segoe UI", 9, "bold")
-            )
-            lbl_title.pack(side=tk.LEFT)
+                text_color="#60A5FA",
+                font=("Segoe UI", 11, "bold")
+            ).pack(side=tk.LEFT)
 
-            btn_del = tk.Button(hdr, text="🗑️", font=("Segoe UI", 7), bg="#da3633", fg="#ffffff", activebackground="#f85149", relief="flat", padx=5, pady=1, command=lambda i=idx: self._delete_combo_item(i))
-            btn_del.pack(side=tk.RIGHT, padx=(4, 0))
-            btn_down = tk.Button(hdr, text="⬇️", font=("Segoe UI", 7), bg="#30363d", fg="#c9d1d9", activebackground="#484f58", relief="flat", padx=5, pady=1, command=lambda i=idx: self._move_combo_item(i, 1))
-            btn_down.pack(side=tk.RIGHT, padx=2)
-            btn_up = tk.Button(hdr, text="⬆️", font=("Segoe UI", 7), bg="#30363d", fg="#c9d1d9", activebackground="#484f58", relief="flat", padx=5, pady=1, command=lambda i=idx: self._move_combo_item(i, -1))
-            btn_up.pack(side=tk.RIGHT, padx=2)
+            self._make_obsidian_btn(hdr, "🗑️", command=lambda i=idx: self._delete_combo_item(i), variant="danger", height=24, width=28, font_size=10).pack(side=tk.RIGHT, padx=(4, 0))
+            self._make_obsidian_btn(hdr, "⬇️", command=lambda i=idx: self._move_combo_item(i, 1), variant="secondary", height=24, width=28, font_size=10, bold=False).pack(side=tk.RIGHT, padx=2)
+            self._make_obsidian_btn(hdr, "⬆️", command=lambda i=idx: self._move_combo_item(i, -1), variant="secondary", height=24, width=28, font_size=10, bold=False).pack(side=tk.RIGHT, padx=2)
 
-            lbl_status = tk.Label(
+            lbl_status = ctk.CTkLabel(
                 hdr,
                 text="[READY]" if tpl_path else "[BELUM DI-CAPTURE]",
-                bg="#161b22",
-                fg="#3fb950" if tpl_path else "#8b949e",
-                font=("Segoe UI", 8, "bold"),
-                padx=6,
-                pady=1,
-                relief="solid",
-                bd=1
+                fg_color="#0E121A",
+                text_color="#10B981" if tpl_path else "#9CA3AF",
+                font=("Consolas", 9, "bold"),
+                corner_radius=5,
+                height=22,
+                padx=7
             )
-            lbl_status.pack(side=tk.RIGHT, padx=(0, 8))
+            lbl_status.pack(side=tk.RIGHT, padx=(0, 6))
             self._combo_status_labels.append(lbl_status)
 
-            # Row 1: Controls
-            r1 = tk.Frame(card, bg="#1e1f22")
-            r1.pack(fill=tk.X, pady=(0, 4))
+            # Row 1a: Aktif, Nama, Cast Delay
+            r1a = ctk.CTkFrame(cpad, fg_color="transparent")
+            r1a.pack(fill=tk.X, pady=(0, 5))
 
             var_en = tk.BooleanVar(value=item.get("enabled", True))
-            tk.Checkbutton(
-                r1,
+            ctk.CTkCheckBox(
+                r1a,
                 text="Aktif",
                 variable=var_en,
-                bg="#1e1f22",
-                fg="#7ee787",
-                selectcolor="#0d1117",
-                activebackground="#1e1f22",
-                activeforeground="#7ee787",
-                font=("Segoe UI", 8, "bold")
+                checkbox_width=16,
+                checkbox_height=16,
+                corner_radius=4,
+                fg_color="#10B981",
+                hover_color="#059669",
+                border_color="#4B5563",
+                text_color="#10B981",
+                font=("Segoe UI", 10, "bold"),
+                width=58
             ).pack(side=tk.LEFT, padx=(0, 6))
 
-            tk.Label(r1, text="Nama:", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
+            ctk.CTkLabel(r1a, text="Nama:", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
             var_name = tk.StringVar(value=item.get("name", f"Skill {idx+1}"))
-            tk.Entry(r1, textvariable=var_name, width=10, bg="#0d1117", fg="#e1e2e6", insertbackground="#fff", font=("Segoe UI", 8), relief="solid", bd=1).pack(side=tk.LEFT, padx=(2, 8))
+            ent_n = self._make_obsidian_entry(r1a, width=105, textvariable=var_name, font_color="#F3F4F6", mono=False)
+            ent_n.configure(height=26)
+            ent_n.pack(side=tk.LEFT, padx=(4, 10))
 
-            tk.Label(r1, text="Slot:", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
+            ctk.CTkLabel(r1a, text="Delay (s):", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
+            var_delay = tk.StringVar(value=str(item.get("cast_delay_sec", 0.30)))
+            ent_d = self._make_obsidian_entry(r1a, width=50, textvariable=var_delay, font_color="#F3F4F6")
+            ent_d.configure(height=26)
+            ent_d.pack(side=tk.LEFT, padx=(4, 0))
+
+            # Row 1b: Slot & Hotkey selectors
+            r1b = ctk.CTkFrame(cpad, fg_color="transparent")
+            r1b.pack(fill=tk.X, pady=(0, 6))
+
+            ctk.CTkLabel(r1b, text="Slot:", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
             init_slot_str = item.get("slot_str")
             if not init_slot_str or init_slot_str not in slot_options:
-                cur_slot = item.get("slot_index", 1)
-                cur_hk = str(item.get("hotkey", "")).lower()
-                if cur_hk.startswith("f"):
-                    init_slot_str = f"Bawah: Slot {cur_hk.upper()}"
-                elif 1 <= cur_slot <= 10:
-                    num_k = cur_slot if cur_slot < 10 else 0
-                    init_slot_str = f"Atas: Slot {cur_slot} ({num_k})"
-                else:
-                    init_slot_str = "Custom Area"
+                init_slot_str = self._format_slot_str_for_orientation(
+                    init_slot_str or "", item.get("slot_index", 1), item.get("hotkey", ""), ori
+                )
                 if init_slot_str not in slot_options:
                     init_slot_str = "Custom Area"
 
             var_slot = tk.StringVar(value=init_slot_str)
-            cb_slot = ttk.Combobox(r1, textvariable=var_slot, values=slot_options, width=17, state="readonly", font=("Segoe UI", 8))
-            cb_slot.pack(side=tk.LEFT, padx=(2, 8))
-
-            tk.Label(r1, text="Hotkey:", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
             var_hotkey = tk.StringVar(value=str(item.get("hotkey", "1")).lower())
-            cb_hotkey = ttk.Combobox(r1, textvariable=var_hotkey, values=hotkey_options, width=5, state="readonly", font=("Segoe UI", 8))
-            cb_hotkey.pack(side=tk.LEFT, padx=(2, 8))
 
-            def _on_slot_change(event, vs=var_slot, vh=var_hotkey):
-                val = vs.get()
-                if val.startswith("Atas: Slot "):
+            def _on_slot_change(val, vs=var_slot, vh=var_hotkey):
+                if val.startswith("Atas: Slot ") or val.startswith("Kanan: Slot "):
                     import re
                     m = re.search(r"\((\d+)\)", val)
                     if m:
                         vh.set(m.group(1))
-                elif val.startswith("Bawah: Slot "):
+                elif val.startswith("Bawah: Slot ") or val.startswith("Kiri: Slot "):
                     import re
                     m = re.search(r"(F\d+)", val, re.IGNORECASE)
                     if m:
                         vh.set(m.group(1).lower())
-            cb_slot.bind("<<ComboboxSelected>>", _on_slot_change)
 
-            tk.Label(r1, text="Cast Delay (s):", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
-            var_delay = tk.StringVar(value=str(item.get("cast_delay_sec", 0.30)))
-            tk.Entry(r1, textvariable=var_delay, width=5, bg="#0d1117", fg="#e1e2e6", insertbackground="#fff", font=("Consolas", 8), relief="solid", bd=1).pack(side=tk.LEFT, padx=(2, 8))
+            cb_slot = self._make_obsidian_combo(r1b, slot_options, variable=var_slot, width=155, command=_on_slot_change)
+            cb_slot.pack(side=tk.LEFT, padx=(4, 10))
 
-            # Row 2: Template icon, capture actions, and position info
-            r2 = tk.Frame(card, bg="#1e1f22")
-            r2.pack(fill=tk.X, pady=(2, 0))
+            ctk.CTkLabel(r1b, text="Key:", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
+            cb_hotkey = self._make_obsidian_combo(r1b, hotkey_options, variable=var_hotkey, width=64)
+            cb_hotkey.pack(side=tk.LEFT, padx=(4, 0))
 
-            # Thumbnail preview
+            # Row 2: Template icon & capture actions
+            r2 = ctk.CTkFrame(cpad, fg_color="transparent")
+            r2.pack(fill=tk.X, pady=(0, 4))
+
             img_displayed = False
             if tpl_path:
                 full_tpl_path = Path(tpl_path) if Path(tpl_path).is_absolute() else Path(self.config.base_dir) / tpl_path
                 if full_tpl_path.exists():
                     try:
                         pil_img = Image.open(full_tpl_path).convert("RGB")
-                        pil_img.thumbnail((32, 32))
-                        tk_thumb = ImageTk.PhotoImage(pil_img)
-                        self._combo_thumbnails.append(tk_thumb)
-                        lbl_icon = tk.Label(r2, image=tk_thumb, bg="#0d1117", bd=1, relief="solid")
-                        lbl_icon.pack(side=tk.LEFT, padx=(0, 6))
+                        ctk_thumb = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(28, 28))
+                        self._combo_thumbnails.append(ctk_thumb)
+                        ctk.CTkLabel(r2, image=ctk_thumb, text="", fg_color="#0B0E14", corner_radius=5).pack(side=tk.LEFT, padx=(0, 6))
                         img_displayed = True
                     except Exception:
                         pass
 
             if not img_displayed:
-                lbl_no_icon = tk.Label(r2, text="[No Icon]", bg="#0d1117", fg="#8b949e", font=("Consolas", 7), width=8, height=2, bd=1, relief="solid")
-                lbl_no_icon.pack(side=tk.LEFT, padx=(0, 6))
+                ctk.CTkLabel(
+                    r2, text="No Icon", fg_color="#0B0E14", text_color="#6B7280",
+                    font=("Consolas", 9), corner_radius=5, width=54, height=28
+                ).pack(side=tk.LEFT, padx=(0, 6))
 
-            tk.Button(
-                r2,
-                text="📸 Ambil Icon dari Slot",
-                font=("Segoe UI", 7, "bold"),
-                bg="#238636",
-                fg="#ffffff",
-                activebackground="#2ea043",
-                relief="flat",
-                padx=6,
-                pady=2,
-                command=lambda i=idx: self.capture_skill_icon_from_slot(i)
-            ).pack(side=tk.LEFT, padx=(0, 4))
+            self._make_obsidian_btn(r2, "📸 Ambil Slot", command=lambda i=idx: self.capture_skill_icon_from_slot(i), variant="success", height=26, font_size=10).pack(side=tk.LEFT, padx=(0, 4))
+            self._make_obsidian_btn(r2, "✂️ Crop", command=lambda i=idx: self.capture_skill_icon_manual(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT, padx=(0, 4))
+            self._make_obsidian_btn(r2, "📍 Set Slot", command=lambda i=idx: self.calibrate_single_skill_slot(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT)
 
-            tk.Button(
-                r2,
-                text="✂️ Crop Manual",
-                font=("Segoe UI", 7),
-                bg="#30363d",
-                fg="#c9d1d9",
-                activebackground="#484f58",
-                relief="flat",
-                padx=6,
-                pady=2,
-                command=lambda i=idx: self.capture_skill_icon_manual(i)
-            ).pack(side=tk.LEFT, padx=(0, 4))
-
-            tk.Button(
-                r2,
-                text="📍 Kalibrasi Slot Ini",
-                font=("Segoe UI", 7),
-                bg="#30363d",
-                fg="#c9d1d9",
-                activebackground="#484f58",
-                relief="flat",
-                padx=6,
-                pady=2,
-                command=lambda i=idx: self.calibrate_single_skill_slot(i)
-            ).pack(side=tk.LEFT, padx=(0, 10))
-
-            # Slot box / position info
+            # Slot box / position pill on clean footer line
             slot_box = item.get("slot_box")
             if slot_box:
                 box_str = f"Box: X={slot_box.get('x')} Y={slot_box.get('y')} W={slot_box.get('w')} H={slot_box.get('h')}"
             else:
                 box_str = f"Auto: {init_slot_str}"
-            tk.Label(r2, text=box_str, bg="#161b22", fg="#8b949e", font=("Consolas", 7), padx=6, pady=2, relief="solid", bd=1).pack(side=tk.LEFT, padx=(0, 10))
+            ctk.CTkLabel(
+                cpad, text=box_str, fg_color="#0E121A", text_color="#9CA3AF",
+                font=("Consolas", 9), corner_radius=5, height=20, padx=6, anchor=tk.W
+            ).pack(anchor=tk.W, pady=(2, 0))
 
             self._combo_row_vars.append({
                 "id": item.get("id", f"skill_{idx+1}"),
@@ -3864,6 +4073,9 @@ class FarmerGUI(tk.Tk):
         self.wm.activate_window()
         time.sleep(0.3)
         client_img = self.screen.capture_client()
+        ori = self._get_quickslot_orientation()
+        is_vert = (ori == "vertical")
+        cols, rows = (2, 10) if is_vert else (10, 2)
 
         def on_saved(rect):
             x1, y1, x2, y2 = rect
@@ -3872,20 +4084,34 @@ class FarmerGUI(tk.Tk):
             if "auto_skill" not in self.config.data:
                 self.config.data["auto_skill"] = dict(DEFAULT_SKILL_CONFIG)
             self.config.data["auto_skill"]["quickslot_bar"] = {
-                "x": x1, "y": y1, "w": w, "h": h, "cols": 10, "rows": 2
+                "x": x1, "y": y1, "w": w, "h": h, "cols": cols, "rows": rows, "orientation": ori
             }
             self.config.save()
             self._update_quickslot_bar_label()
-            self.append_log(f"⚡ [Auto Skill] Bar Quickslot (2 Baris x 10 Kolom) dikalibrasi: X={x1}, Y={y1}, W={w}, H={h}.")
-            messagebox.showinfo(
-                "Kalibrasi Berhasil",
-                f"Bar Quickslot (2 Baris x 10 Slot) berhasil disimpan!\nKoordinat: X={x1}, Y={y1}, W={w}, H={h}\n\n"
-                f"• Baris Atas: Tombol 1 s/d 0 (10 slot)\n"
-                f"• Baris Bawah: Tombol F1 s/d F10 (10 slot)\n\n"
-                f"Setiap slot sekarang otomatis terpotong 1 grid (hanya barisnya masing-masing)."
-            )
+            if is_vert:
+                self.append_log(f"⚡ [Auto Skill] Bar Quickslot Vertikal (2 Kolom x 10 Baris) dikalibrasi: X={x1}, Y={y1}, W={w}, H={h}.")
+                messagebox.showinfo(
+                    "Kalibrasi Berhasil",
+                    f"Bar Quickslot Vertikal (2 Kolom x 10 Baris) berhasil disimpan!\nKoordinat: X={x1}, Y={y1}, W={w}, H={h}\n\n"
+                    f"• Kolom Kanan: Tombol 1 s/d 0 (10 slot dari atas ke bawah)\n"
+                    f"• Kolom Kiri: Tombol F1 s/d F10 (10 slot dari atas ke bawah)\n\n"
+                    f"Setiap slot sekarang otomatis terpotong 1 grid vertikal."
+                )
+            else:
+                self.append_log(f"⚡ [Auto Skill] Bar Quickslot Horizontal (10 Kolom x 2 Baris) dikalibrasi: X={x1}, Y={y1}, W={w}, H={h}.")
+                messagebox.showinfo(
+                    "Kalibrasi Berhasil",
+                    f"Bar Quickslot Horizontal (10 Kolom x 2 Baris) berhasil disimpan!\nKoordinat: X={x1}, Y={y1}, W={w}, H={h}\n\n"
+                    f"• Baris Atas: Tombol 1 s/d 0 (10 slot)\n"
+                    f"• Baris Bawah: Tombol F1 s/d F10 (10 slot)\n\n"
+                    f"Setiap slot sekarang otomatis terpotong 1 grid (hanya barisnya masing-masing)."
+                )
 
-        AreaSelectorWindow(self, "Pilih Seluruh Bar Quickslot (2 Baris x 10 Kolom: Atas 1-0, Bawah F1-F10)", 10, 2, client_img, on_saved)
+        if is_vert:
+            title_msg = "Pilih Seluruh Bar Quickslot VERTIKAL (2 Kolom x 10 Baris: Kiri F1-F10, Kanan 1-0)"
+        else:
+            title_msg = "Pilih Seluruh Bar Quickslot HORIZONTAL (10 Kolom x 2 Baris: Atas 1-0, Bawah F1-F10)"
+        AreaSelectorWindow(self, title_msg, cols, rows, client_img, on_saved)
 
     def calibrate_single_skill_slot(self, idx: int):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -3991,7 +4217,7 @@ class FarmerGUI(tk.Tk):
                 status_str = "BELUM CAPTURE ICON"
                 summary_lines.append(f"• #{idx+1} ({name}, Key {hotkey.upper()}): {status_str}")
                 if idx < len(self._combo_status_labels):
-                    self._combo_status_labels[idx].config(text=f"[{status_str}]", fg="#8b949e")
+                    self._combo_status_labels[idx].configure(text=f"[{status_str}]", text_color="#9CA3AF")
                 continue
 
             crop = self.bot.skills.get_skill_slot_crop(client_img, item)
@@ -3999,7 +4225,7 @@ class FarmerGUI(tk.Tk):
                 status_str = "SLOT TIDAK DITEMUKAN"
                 summary_lines.append(f"• #{idx+1} ({name}, Key {hotkey.upper()}): {status_str}")
                 if idx < len(self._combo_status_labels):
-                    self._combo_status_labels[idx].config(text=f"[{status_str}]", fg="#f85149")
+                    self._combo_status_labels[idx].configure(text=f"[{status_str}]", text_color="#EF4444")
                 continue
 
             tpl_img = self.bot.skills.load_skill_template(tpl_path)
@@ -4007,20 +4233,20 @@ class FarmerGUI(tk.Tk):
                 status_str = "FILE TEMPLATE HILANG"
                 summary_lines.append(f"• #{idx+1} ({name}, Key {hotkey.upper()}): {status_str}")
                 if idx < len(self._combo_status_labels):
-                    self._combo_status_labels[idx].config(text=f"[{status_str}]", fg="#f85149")
+                    self._combo_status_labels[idx].configure(text=f"[{status_str}]", text_color="#EF4444")
                 continue
 
             is_active = self.bot.skills.is_skill_active(client_img, item, tpl_img)
             if is_active:
                 status_str = "READY / AKTIF"
-                color = "#3fb950"
+                color = "#10B981"
             else:
                 status_str = "COOLDOWN (GELAP)"
-                color = "#f85149"
+                color = "#EF4444"
 
             summary_lines.append(f"• #{idx+1} ({name}, Key {hotkey.upper()}): {status_str}")
             if idx < len(self._combo_status_labels):
-                self._combo_status_labels[idx].config(text=f"[{status_str}]", fg=color)
+                self._combo_status_labels[idx].configure(text=f"[{status_str}]", text_color=color)
 
         res_text = "\n".join(summary_lines)
         self.append_log(f"⚡ [Auto Skill Test Cooldown]:\n{res_text}")
@@ -4032,14 +4258,14 @@ class FarmerGUI(tk.Tk):
     def _update_target_monster_label(self):
         area = self.config.get("auto_skill", {}).get("target_monster", {}).get("area", {})
         if area and "x" in area:
-            self.lbl_target_monster_info.config(
+            self.lbl_target_monster_info.configure(
                 text=f"Kotak: X={area.get('x')} Y={area.get('y')} W={area.get('w')} H={area.get('h')}",
-                fg="#3fb950"
+                text_color="#10B981"
             )
         else:
-            self.lbl_target_monster_info.config(
+            self.lbl_target_monster_info.configure(
                 text="Kotak: Belum Dikalibrasi",
-                fg="#f85149"
+                text_color="#EF4444"
             )
 
     def calibrate_target_monster_area(self):
@@ -4099,14 +4325,14 @@ class FarmerGUI(tk.Tk):
     def _update_floating_buff_label(self):
         area = self.config.get("auto_skill", {}).get("buffs", {}).get("floating_area", {})
         if area and "x" in area:
-            self.lbl_floating_buff_info.config(
+            self.lbl_floating_buff_info.configure(
                 text=f"Area: X={area.get('x')} Y={area.get('y')} W={area.get('w')} H={area.get('h')}",
-                fg="#3fb950"
+                text_color="#10B981"
             )
         else:
-            self.lbl_floating_buff_info.config(
+            self.lbl_floating_buff_info.configure(
                 text="Area: Belum Dikalibrasi",
-                fg="#f85149"
+                text_color="#EF4444"
             )
 
     def calibrate_floating_buff_area(self):
@@ -4137,6 +4363,9 @@ class FarmerGUI(tk.Tk):
 
     def _add_buff_item(self):
         self._apply_skill_gui_to_config(save_to_disk=False)
+        ori = self._get_quickslot_orientation()
+        top_prefix = "Kanan" if ori == "vertical" else "Atas"
+        bot_prefix = "Kiri" if ori == "vertical" else "Bawah"
         buffs_cfg = self.config.data.setdefault("auto_skill", {}).setdefault("buffs", dict(DEFAULT_SKILL_CONFIG["buffs"]))
         buff_list = buffs_cfg.setdefault("list", [])
         new_idx = len(buff_list) + 1
@@ -4144,11 +4373,11 @@ class FarmerGUI(tk.Tk):
         default_hk = "1"
         if new_idx <= 10:
             num_k = new_idx if new_idx < 10 else 0
-            default_slot_str = f"Atas: Slot {new_idx} ({num_k})"
+            default_slot_str = f"{top_prefix}: Slot {new_idx} ({num_k})"
             default_hk = str(num_k)
         else:
             f_num = min(10, new_idx - 10)
-            default_slot_str = f"Bawah: Slot F{f_num}"
+            default_slot_str = f"{bot_prefix}: Slot F{f_num}"
             default_hk = f"f{f_num}"
 
         buff_list.append({
@@ -4181,158 +4410,135 @@ class FarmerGUI(tk.Tk):
 
         buff_list = self.config.get("auto_skill", {}).get("buffs", {}).get("list", [])
         if not buff_list:
-            empty_lbl = tk.Label(
+            ctk.CTkLabel(
                 self.frame_buff_list,
                 text="Belum ada buff terdaftar.\nKlik tombol '➕ Tambah Buff' di atas untuk menambahkan buff yang ingin dimonitor.",
-                bg="#222428",
-                fg="#8b949e",
-                font=("Segoe UI", 10),
-                pady=20
-            )
-            empty_lbl.pack()
+                text_color="#9CA3AF",
+                font=("Segoe UI", 11)
+            ).pack(pady=24, padx=10)
             return
 
         hotkey_options = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0",
                           "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "e", "r", "f"]
-        slot_options = [
-            "Atas: Slot 1 (1)",
-            "Atas: Slot 2 (2)",
-            "Atas: Slot 3 (3)",
-            "Atas: Slot 4 (4)",
-            "Atas: Slot 5 (5)",
-            "Atas: Slot 6 (6)",
-            "Atas: Slot 7 (7)",
-            "Atas: Slot 8 (8)",
-            "Atas: Slot 9 (9)",
-            "Atas: Slot 10 (0)",
-            "Bawah: Slot F1",
-            "Bawah: Slot F2",
-            "Bawah: Slot F3",
-            "Bawah: Slot F4",
-            "Bawah: Slot F5",
-            "Bawah: Slot F6",
-            "Bawah: Slot F7",
-            "Bawah: Slot F8",
-            "Bawah: Slot F9",
-            "Bawah: Slot F10",
-            "Custom Area"
-        ]
+        ori = self._get_quickslot_orientation()
+        slot_options = self._get_slot_options_for_orientation(ori)
 
         for idx, item in enumerate(buff_list):
-            card = tk.Frame(
+            card = ctk.CTkFrame(
                 self.frame_buff_list,
-                bg="#1e1f22",
-                highlightthickness=1,
-                highlightbackground="#30363d",
-                bd=0,
-                relief="flat",
-                padx=10,
-                pady=8
+                fg_color="#161C28",
+                corner_radius=8,
+                border_width=1,
+                border_color="#1F2937"
             )
-            card.pack(fill=tk.X, pady=(0, 6))
+            card.pack(fill=tk.X, padx=4, pady=(0, 6))
+            cpad = ctk.CTkFrame(card, fg_color="transparent")
+            cpad.pack(fill=tk.X, padx=10, pady=8)
 
             tpl_path = item.get("template_path") or item.get("icon_filename", "")
 
             # Header row: Title + Delete button + Status badge
-            hdr = tk.Frame(card, bg="#1e1f22")
+            hdr = ctk.CTkFrame(cpad, fg_color="transparent")
             hdr.pack(fill=tk.X, pady=(0, 6))
 
-            lbl_title = tk.Label(
+            ctk.CTkLabel(
                 hdr,
                 text=f"🛡️ #{idx + 1} • {item.get('name', f'Buff {idx+1}')}",
-                bg="#1e1f22",
-                fg="#7ee787",
-                font=("Segoe UI", 9, "bold")
-            )
-            lbl_title.pack(side=tk.LEFT)
+                text_color="#10B981",
+                font=("Segoe UI", 11, "bold")
+            ).pack(side=tk.LEFT)
 
-            btn_del = tk.Button(hdr, text="🗑️", font=("Segoe UI", 7), bg="#da3633", fg="#ffffff", activebackground="#f85149", relief="flat", padx=5, pady=1, command=lambda i=idx: self._delete_buff_item(i))
-            btn_del.pack(side=tk.RIGHT, padx=(4, 0))
+            self._make_obsidian_btn(hdr, "🗑️", command=lambda i=idx: self._delete_buff_item(i), variant="danger", height=24, width=28, font_size=10).pack(side=tk.RIGHT, padx=(4, 0))
 
-            lbl_status = tk.Label(
+            lbl_status = ctk.CTkLabel(
                 hdr,
                 text="[READY]" if tpl_path else "[BELUM DI-CAPTURE]",
-                bg="#161b22",
-                fg="#3fb950" if tpl_path else "#8b949e",
-                font=("Segoe UI", 8, "bold"),
-                padx=6,
-                pady=1,
-                relief="solid",
-                bd=1
+                fg_color="#0E121A",
+                text_color="#10B981" if tpl_path else "#9CA3AF",
+                font=("Consolas", 9, "bold"),
+                corner_radius=5,
+                height=22,
+                padx=7
             )
-            lbl_status.pack(side=tk.RIGHT, padx=(0, 8))
+            lbl_status.pack(side=tk.RIGHT, padx=(0, 4))
             self._buff_status_labels.append(lbl_status)
 
-            # Row 1: Controls
-            r1 = tk.Frame(card, bg="#1e1f22")
-            r1.pack(fill=tk.X, pady=(0, 4))
+            # Row 1a: Aktif, Nama, Recast Cooldown, Cast Delay
+            r1a = ctk.CTkFrame(cpad, fg_color="transparent")
+            r1a.pack(fill=tk.X, pady=(0, 5))
 
             var_en = tk.BooleanVar(value=item.get("enabled", True))
-            tk.Checkbutton(
-                r1,
+            ctk.CTkCheckBox(
+                r1a,
                 text="Aktif",
                 variable=var_en,
-                bg="#1e1f22",
-                fg="#7ee787",
-                selectcolor="#0d1117",
-                activebackground="#1e1f22",
-                activeforeground="#7ee787",
-                font=("Segoe UI", 8, "bold")
+                checkbox_width=16,
+                checkbox_height=16,
+                corner_radius=4,
+                fg_color="#10B981",
+                hover_color="#059669",
+                border_color="#4B5563",
+                text_color="#10B981",
+                font=("Segoe UI", 10, "bold"),
+                width=58
             ).pack(side=tk.LEFT, padx=(0, 6))
 
-            tk.Label(r1, text="Nama:", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
+            ctk.CTkLabel(r1a, text="Nama:", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
             var_name = tk.StringVar(value=item.get("name", f"Buff {idx+1}"))
-            tk.Entry(r1, textvariable=var_name, width=12, bg="#0d1117", fg="#e1e2e6", insertbackground="#fff", font=("Segoe UI", 8), relief="solid", bd=1).pack(side=tk.LEFT, padx=(2, 8))
+            ent_n = self._make_obsidian_entry(r1a, width=105, textvariable=var_name, font_color="#F3F4F6", mono=False)
+            ent_n.configure(height=26)
+            ent_n.pack(side=tk.LEFT, padx=(4, 8))
 
-            tk.Label(r1, text="Slot Buff:", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
+            ctk.CTkLabel(r1a, text="CD (s):", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
+            var_recast_cd = tk.StringVar(value=str(item.get("recast_cooldown_sec", 5.0)))
+            ent_rc = self._make_obsidian_entry(r1a, width=46, textvariable=var_recast_cd, font_color="#F3F4F6")
+            ent_rc.configure(height=26)
+            ent_rc.pack(side=tk.LEFT, padx=(4, 8))
+
+            ctk.CTkLabel(r1a, text="Delay (s):", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
+            var_delay = tk.StringVar(value=str(item.get("cast_delay_sec", 1.0)))
+            ent_dl = self._make_obsidian_entry(r1a, width=46, textvariable=var_delay, font_color="#F3F4F6")
+            ent_dl.configure(height=26)
+            ent_dl.pack(side=tk.LEFT, padx=(4, 0))
+
+            # Row 1b: Slot Buff & Hotkey
+            r1b = ctk.CTkFrame(cpad, fg_color="transparent")
+            r1b.pack(fill=tk.X, pady=(0, 6))
+
+            ctk.CTkLabel(r1b, text="Slot Buff:", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
             init_slot_str = item.get("slot_str")
             if not init_slot_str or init_slot_str not in slot_options:
-                cur_slot = item.get("slot_index", 1)
-                cur_hk = str(item.get("hotkey", "")).lower()
-                if cur_hk.startswith("f"):
-                    init_slot_str = f"Bawah: Slot {cur_hk.upper()}"
-                elif 1 <= cur_slot <= 10:
-                    num_k = cur_slot if cur_slot < 10 else 0
-                    init_slot_str = f"Atas: Slot {cur_slot} ({num_k})"
-                else:
-                    init_slot_str = "Custom Area"
+                init_slot_str = self._format_slot_str_for_orientation(
+                    init_slot_str or "", item.get("slot_index", 1), item.get("hotkey", ""), ori
+                )
                 if init_slot_str not in slot_options:
                     init_slot_str = "Custom Area"
 
             var_slot = tk.StringVar(value=init_slot_str)
-            cb_slot = ttk.Combobox(r1, textvariable=var_slot, values=slot_options, width=16, state="readonly", font=("Segoe UI", 8))
-            cb_slot.pack(side=tk.LEFT, padx=(2, 8))
-
-            tk.Label(r1, text="Hotkey:", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
             var_hotkey = tk.StringVar(value=str(item.get("hotkey", "1")).lower())
-            cb_hotkey = ttk.Combobox(r1, textvariable=var_hotkey, values=hotkey_options, width=5, state="readonly", font=("Segoe UI", 8))
-            cb_hotkey.pack(side=tk.LEFT, padx=(2, 8))
 
-            def _on_buff_slot_change(event, vs=var_slot, vh=var_hotkey):
-                val = vs.get()
-                if val.startswith("Atas: Slot "):
+            def _on_buff_slot_change(val, vs=var_slot, vh=var_hotkey):
+                if val.startswith("Atas: Slot ") or val.startswith("Kanan: Slot "):
                     import re
                     m = re.search(r"\((\d+)\)", val)
                     if m:
                         vh.set(m.group(1))
-                elif val.startswith("Bawah: Slot "):
+                elif val.startswith("Bawah: Slot ") or val.startswith("Kiri: Slot "):
                     import re
                     m = re.search(r"(F\d+)", val, re.IGNORECASE)
                     if m:
                         vh.set(m.group(1).lower())
-            cb_slot.bind("<<ComboboxSelected>>", _on_buff_slot_change)
 
-            tk.Label(r1, text="Recast Cooldown (s):", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
-            var_recast_cd = tk.StringVar(value=str(item.get("recast_cooldown_sec", 5.0)))
-            tk.Entry(r1, textvariable=var_recast_cd, width=5, bg="#0d1117", fg="#e1e2e6", insertbackground="#fff", font=("Consolas", 8), relief="solid", bd=1).pack(side=tk.LEFT, padx=(2, 8))
+            cb_slot = self._make_obsidian_combo(r1b, slot_options, variable=var_slot, width=155, command=_on_buff_slot_change)
+            cb_slot.pack(side=tk.LEFT, padx=(4, 10))
 
-            tk.Label(r1, text="Cast Delay (s):", bg="#1e1f22", fg="#8b949e", font=("Segoe UI", 8)).pack(side=tk.LEFT)
-            var_delay = tk.StringVar(value=str(item.get("cast_delay_sec", 1.0)))
-            tk.Entry(r1, textvariable=var_delay, width=5, bg="#0d1117", fg="#e1e2e6", insertbackground="#fff", font=("Consolas", 8), relief="solid", bd=1).pack(side=tk.LEFT, padx=(2, 8))
+            ctk.CTkLabel(r1b, text="Key:", text_color="#9CA3AF", font=("Segoe UI", 10)).pack(side=tk.LEFT)
+            cb_hotkey = self._make_obsidian_combo(r1b, hotkey_options, variable=var_hotkey, width=64)
+            cb_hotkey.pack(side=tk.LEFT, padx=(4, 0))
 
-            # Row 2: Template icon, capture actions, status
-            r2 = tk.Frame(card, bg="#1e1f22")
-            r2.pack(fill=tk.X, pady=(2, 0))
+            # Row 2: Template icon, capture actions
+            r2 = ctk.CTkFrame(cpad, fg_color="transparent")
+            r2.pack(fill=tk.X)
 
             img_displayed = False
             if tpl_path:
@@ -4340,45 +4546,21 @@ class FarmerGUI(tk.Tk):
                 if full_tpl_path.exists():
                     try:
                         pil_img = Image.open(full_tpl_path).convert("RGB")
-                        pil_img.thumbnail((32, 32))
-                        tk_thumb = ImageTk.PhotoImage(pil_img)
-                        self._buff_thumbnails.append(tk_thumb)
-                        lbl_icon = tk.Label(r2, image=tk_thumb, bg="#0d1117", bd=1, relief="solid")
-                        lbl_icon.pack(side=tk.LEFT, padx=(0, 6))
+                        ctk_thumb = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(28, 28))
+                        self._buff_thumbnails.append(ctk_thumb)
+                        ctk.CTkLabel(r2, image=ctk_thumb, text="", fg_color="#0B0E14", corner_radius=5).pack(side=tk.LEFT, padx=(0, 6))
                         img_displayed = True
                     except Exception:
                         pass
 
             if not img_displayed:
-                lbl_no_icon = tk.Label(r2, text="[No Icon]", bg="#0d1117", fg="#8b949e", font=("Consolas", 7), width=8, height=2, bd=1, relief="solid")
-                lbl_no_icon.pack(side=tk.LEFT, padx=(0, 6))
+                ctk.CTkLabel(
+                    r2, text="No Icon", fg_color="#0B0E14", text_color="#6B7280",
+                    font=("Consolas", 9), corner_radius=5, width=54, height=28
+                ).pack(side=tk.LEFT, padx=(0, 6))
 
-            tk.Button(
-                r2,
-                text="📸 Ambil Icon dari Slot",
-                font=("Segoe UI", 7, "bold"),
-                bg="#238636",
-                fg="#ffffff",
-                activebackground="#2ea043",
-                relief="flat",
-                padx=6,
-                pady=2,
-                command=lambda i=idx: self.capture_buff_icon_from_slot(i)
-            ).pack(side=tk.LEFT, padx=(0, 4))
-
-            tk.Button(
-                r2,
-                text="✂️ Crop dari Floating Buff",
-                font=("Segoe UI", 7),
-                bg="#30363d",
-                fg="#c9d1d9",
-                activebackground="#484f58",
-                relief="flat",
-                padx=6,
-                pady=2,
-                command=lambda i=idx: self.capture_buff_icon_from_floating(i)
-            ).pack(side=tk.LEFT, padx=(0, 10))
-            self._buff_status_labels.append(lbl_status)
+            self._make_obsidian_btn(r2, "📸 Ambil Slot", command=lambda i=idx: self.capture_buff_icon_from_slot(i), variant="success", height=26, font_size=10).pack(side=tk.LEFT, padx=(0, 4))
+            self._make_obsidian_btn(r2, "✂️ Crop Floating", command=lambda i=idx: self.capture_buff_icon_from_floating(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT)
 
             self._buff_row_vars.append({
                 "id": item.get("id", f"buff_{idx+1}"),
@@ -4401,14 +4583,17 @@ class FarmerGUI(tk.Tk):
         time.sleep(0.3)
         client_img = self.screen.capture_client()
 
-        crop_img = self.bot.skills.get_skill_slot_crop(client_img, item)
-        if not crop_img:
+        raw_crop = self.bot.skills.get_skill_slot_crop(client_img, item)
+        if not raw_crop:
             messagebox.showwarning(
                 "Slot Belum Dikalibrasi",
                 f"Kotak slot untuk Buff #{idx+1} belum diketahui.\n"
                 f"Silakan Kalibrasi Bar Skill terlebih dahulu pada tab Combo Serang, atau gunakan tombol '✂️ Crop dari Floating Buff'."
             )
             return
+
+        # Eliminasi border slot luar (~16%) agar ikon bersih tanpa frame saat dicocokkan dengan floating buff (#27)
+        crop_img = trim_slot_border(raw_crop, ratio=0.16, min_size=16)
 
         skills_dir = self.config.skills_dir
         skills_dir.mkdir(parents=True, exist_ok=True)
@@ -4420,8 +4605,8 @@ class FarmerGUI(tk.Tk):
         item["template_path"] = rel_path
         self.config.save()
         self._render_buff_items()
-        self.append_log(f"🛡️ [Auto Buff] Icon buff #{idx+1} berhasil dicapture dari slot ke {rel_path}.")
-        self.show_toast(f"✓ Icon Buff #{idx+1} berhasil dicapture!", level="success")
+        self.append_log(f"🛡️ [Auto Buff] Icon buff #{idx+1} dicapture bebas border ({crop_img.width}x{crop_img.height}px) ke {rel_path}.")
+        self.show_toast(f"✓ Icon Buff #{idx+1} bebas border disimpan!", level="success")
 
     def capture_buff_icon_from_floating(self, idx: int):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -4478,20 +4663,20 @@ class FarmerGUI(tk.Tk):
                 status_str = "BELUM CAPTURE ICON"
                 summary_lines.append(f"• #{idx+1} ({name}, Key {hotkey.upper()}): {status_str}")
                 if idx < len(self._buff_status_labels):
-                    self._buff_status_labels[idx].config(text=f"[{status_str}]", fg="#8b949e")
+                    self._buff_status_labels[idx].configure(text=f"[{status_str}]", text_color="#9CA3AF")
                 continue
 
             is_present = self.bot.skills.is_buff_present_in_floating_area(client_img, item)
             if is_present:
                 status_str = "AKTIF DI FLOATING BAR"
-                color = "#3fb950"
+                color = "#10B981"
             else:
                 status_str = "HILANG / EXPIRED (PERLU RECAST)"
-                color = "#f85149"
+                color = "#EF4444"
 
             summary_lines.append(f"• #{idx+1} ({name}, Key {hotkey.upper()}): {status_str}")
             if idx < len(self._buff_status_labels):
-                self._buff_status_labels[idx].config(text=f"[{status_str}]", fg=color)
+                self._buff_status_labels[idx].configure(text=f"[{status_str}]", text_color=color)
 
         res_text = "\n".join(summary_lines)
         self.append_log(f"🛡️ [Auto Buff Test]:\n{res_text}")
@@ -4621,6 +4806,10 @@ class FarmerGUI(tk.Tk):
                     "enabled": widgets["enabled"].get(),
                     "interval": max(0.1, sec_val)
                 }
+            # Ensure e/r/f legacy entries in 'keys' stay disabled (strictly controlled by hunt_keys) (#29)
+            for hk in ("e", "r", "f"):
+                if hk in self.config.data["auto_skill"]["keys"]:
+                    self.config.data["auto_skill"]["keys"][hk]["enabled"] = False
 
         if save_to_disk:
             self.config.save()
@@ -4636,19 +4825,19 @@ class FarmerGUI(tk.Tk):
         self.bot.skills.reset_timers()
         if hasattr(self, "skill_vars") and self.skill_vars:
             for k, widgets in self.skill_vars.items():
-                widgets["lbl_countdown"].config(text="-", fg="#8b949e")
+                widgets["lbl_countdown"].configure(text="-", text_color="#9CA3AF")
         if hasattr(self, "lbl_hunt_e_cd"):
-            self.lbl_hunt_e_cd.config(text="-", fg="#8b949e")
-            self.lbl_hunt_r_cd.config(text="-", fg="#8b949e")
-            self.lbl_hunt_f_cd.config(text="-", fg="#8b949e")
+            self.lbl_hunt_e_cd.configure(text="-", text_color="#9CA3AF")
+            self.lbl_hunt_r_cd.configure(text="-", text_color="#9CA3AF")
+            self.lbl_hunt_f_cd.configure(text="-", text_color="#9CA3AF")
         if hasattr(self, "lbl_target_monster_live"):
-            self.lbl_target_monster_live.config(text="[RESET]", fg="#8b949e")
+            self.lbl_target_monster_live.configure(text="[RESET]", text_color="#9CA3AF")
         if hasattr(self, "_combo_status_labels"):
             for lbl in self._combo_status_labels:
-                lbl.config(text="[RESET]", fg="#8b949e")
+                lbl.configure(text="[RESET]", text_color="#9CA3AF")
         if hasattr(self, "_buff_status_labels"):
             for lbl in self._buff_status_labels:
-                lbl.config(text="[RESET]", fg="#8b949e")
+                lbl.configure(text="[RESET]", text_color="#9CA3AF")
 
     def _update_skill_countdowns(self):
         try:
@@ -4658,15 +4847,15 @@ class FarmerGUI(tk.Tk):
             # Target Monster live status indicator
             if hasattr(self, "lbl_target_monster_live"):
                 if not is_running:
-                    self.lbl_target_monster_live.config(text="[STOPPED]", fg="#8b949e")
+                    self.lbl_target_monster_live.configure(text="[STOPPED]", text_color="#9CA3AF")
                 elif hasattr(self, "var_target_monster_enabled") and not self.var_target_monster_enabled.get():
-                    self.lbl_target_monster_live.config(text="[DETEKSI NONAKTIF]", fg="#8b949e")
+                    self.lbl_target_monster_live.configure(text="[DETEKSI NONAKTIF]", text_color="#9CA3AF")
                 else:
                     has_tgt = getattr(self.bot.skills, "has_target", False)
                     if has_tgt:
-                        self.lbl_target_monster_live.config(text="🎯 [TARGET AKTIF]", fg="#3fb950")
+                        self.lbl_target_monster_live.configure(text="🎯 [TARGET AKTIF]", text_color="#10B981")
                     else:
-                        self.lbl_target_monster_live.config(text="⏸️ [HOLD - MENUNGGU TARGET]", fg="#e3b341")
+                        self.lbl_target_monster_live.configure(text="⏸️ [HOLD - MENUNGGU]", text_color="#F59E0B")
 
             # Hunt keys (E, R, F) countdown updates
             if hasattr(self, "lbl_hunt_e_cd"):
@@ -4676,7 +4865,7 @@ class FarmerGUI(tk.Tk):
                     ("f", self.var_hunt_f_en, self.var_hunt_f_interval, self.lbl_hunt_f_cd)
                 ]:
                     if not is_running or not en_var.get():
-                        lbl.config(text="-", fg="#8b949e")
+                        lbl.configure(text="-", text_color="#9CA3AF")
                         continue
                     try:
                         iv = float(cd_var.get().strip())
@@ -4684,10 +4873,10 @@ class FarmerGUI(tk.Tk):
                         iv = 1.0
                     last_t = self.bot.skills.last_hunt_press_times.get(k, 0.0)
                     if last_t <= 0.0:
-                        lbl.config(text="0.0s", fg="#e3b341")
+                        lbl.configure(text="0.0s", text_color="#F59E0B")
                     else:
                         rem = max(0.0, iv - (now - last_t))
-                        lbl.config(text=f"{rem:.1f}s", fg="#e3b341" if rem <= 0.3 else "#7ee787")
+                        lbl.configure(text=f"{rem:.1f}s", text_color="#F59E0B" if rem <= 0.3 else "#10B981")
 
             # Timer mode countdown updates
             if hasattr(self, "skill_vars") and self.skill_vars:
@@ -4696,7 +4885,7 @@ class FarmerGUI(tk.Tk):
                     lbl = widgets["lbl_countdown"]
 
                     if not is_running or not is_enabled:
-                        lbl.config(text="-", fg="#8b949e")
+                        lbl.configure(text="-", text_color="#9CA3AF")
                         continue
 
                     try:
@@ -4707,7 +4896,7 @@ class FarmerGUI(tk.Tk):
                     last_t = self.bot.skills.last_press_times.get(k, 0.0)
                     if last_t <= 0.0:
                         disp = "0.0s"
-                        fg_color = "#e3b341"
+                        fg_color = "#F59E0B"
                     else:
                         elapsed = now - last_t
                         remaining = max(0.0, interval - elapsed)
@@ -4717,9 +4906,9 @@ class FarmerGUI(tk.Tk):
                             disp = f"{remaining:.1f}s"
                         else:
                             disp = "0.0s"
-                        fg_color = "#e3b341" if remaining <= 1.0 else "#7ee787"
+                        fg_color = "#F59E0B" if remaining <= 1.0 else "#10B981"
 
-                    lbl.config(text=disp, fg=fg_color)
+                    lbl.configure(text=disp, text_color=fg_color)
 
             # Smart combo mode live status indicator
             if is_running and hasattr(self, "var_skill_mode") and self.var_skill_mode.get() == "smart_combo":
@@ -4727,7 +4916,7 @@ class FarmerGUI(tk.Tk):
                 if hasattr(self, "_combo_status_labels"):
                     for idx, lbl in enumerate(self._combo_status_labels):
                         if idx == active_combo_idx:
-                            lbl.config(text="▶ [RUNNING]", fg="#58a6ff")
+                            lbl.configure(text="▶ [RUNNING]", text_color="#60A5FA")
 
             # Auto Buff live status badges
             if hasattr(self, "_buff_status_labels") and self._buff_status_labels:
@@ -4736,13 +4925,13 @@ class FarmerGUI(tk.Tk):
                     if idx < len(self._buff_row_vars):
                         b_id = self._buff_row_vars[idx]["id"]
                         if not is_running:
-                            lbl.config(text="[STOPPED]", fg="#8b949e")
+                            lbl.configure(text="[STOPPED]", text_color="#9CA3AF")
                         elif b_id in buff_statuses:
                             is_act = buff_statuses[b_id].get("is_active", False)
                             if is_act:
-                                lbl.config(text="[AKTIF]", fg="#3fb950")
+                                lbl.configure(text="[AKTIF]", text_color="#10B981")
                             else:
-                                lbl.config(text="[HILANG/RECAST]", fg="#f85149")
+                                lbl.configure(text="[HILANG/RECAST]", text_color="#EF4444")
         except Exception:
             pass
         self.after(100, self._update_skill_countdowns)
@@ -4750,17 +4939,19 @@ class FarmerGUI(tk.Tk):
     # =========================================================================
     # TAB 8: Auto Pot (HP & TP)
     # =========================================================================
-    def _make_coord_entry(self, parent, label_text: str, default_val: int) -> tk.Entry:
-        tk.Label(parent, text=label_text, font=("Segoe UI", 8), bg="#222428", fg="#8b949e").pack(side=tk.LEFT, padx=(4, 2))
-        entry = tk.Entry(parent, width=5, bg="#0d1117", fg="#e1e2e6", insertbackground="#ffffff", font=("Consolas", 8), relief="solid", bd=1)
+    # =========================================================================
+    # TAB 8: Auto Pot (HP & TP) - Obsidian Dark
+    # =========================================================================
+    def _make_coord_entry(self, parent, label_text: str, default_val: int):
+        ctk.CTkLabel(parent, text=label_text, font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT, padx=(4, 2))
+        entry = self._make_obsidian_entry(parent, width=54, font_color="#F3F4F6")
+        entry.configure(height=26)
         entry.insert(0, str(default_val))
         entry.pack(side=tk.LEFT, padx=(0, 6))
         return entry
 
     def _build_pot_tab(self):
-        _, scroll_inner = self._create_scrollable_container(self.tab_pot, bg="#18191c")
-        container = tk.Frame(scroll_inner, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        _, container = self._make_scroll_page(self.tab_pot)
 
         pot_cfg = self.config.get("auto_pot", DEFAULT_POT_CONFIG)
         hp_cfg = pot_cfg.get("hp", DEFAULT_POT_CONFIG["hp"])
@@ -4768,377 +4959,303 @@ class FarmerGUI(tk.Tk):
         prot_cfg = pot_cfg.get("protect", DEFAULT_POT_CONFIG.get("protect", {}))
 
         # 1. Top Control Header Card
-        top_frame = tk.Frame(container, bg="#222428", padx=14, pady=12, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        top_frame.pack(fill=tk.X, pady=(0, 10))
+        _, top_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
 
         self.var_pot_enabled = tk.BooleanVar(value=pot_cfg.get("enabled", True))
         self.var_pot_sync_hunt = tk.BooleanVar(value=pot_cfg.get("sync_with_auto_hunt", True))
 
-        top_sw1 = tk.Frame(top_frame, bg="#222428")
+        top_sw1 = ctk.CTkFrame(top_inner, fg_color="transparent")
         top_sw1.pack(fill=tk.X, pady=(0, 4))
-        self.sw_pot_enabled = ModernSwitch(top_sw1, variable=self.var_pot_enabled, command=self._save_pot_settings)
-        self.sw_pot_enabled.pack(side=tk.LEFT, padx=(0, 10))
-        tk.Label(
-            top_sw1,
-            text="🧪 Aktifkan Auto Pot",
-            bg="#222428",
-            fg="#58a6ff",
-            font=("Segoe UI", 9, "bold")
-        ).pack(side=tk.LEFT)
+        self.sw_pot_enabled = self._make_obsidian_switch(
+            top_sw1, variable=self.var_pot_enabled, text="🧪 Aktifkan Auto Pot",
+            command=self._save_pot_settings, text_color="#60A5FA"
+        )
+        self.sw_pot_enabled.pack(side=tk.LEFT)
 
-        top_sw2 = tk.Frame(top_frame, bg="#222428")
-        top_sw2.pack(fill=tk.X, pady=(2, 6))
-        self.sw_pot_sync = ModernSwitch(top_sw2, variable=self.var_pot_sync_hunt, command=self._save_pot_settings)
-        self.sw_pot_sync.pack(side=tk.LEFT, padx=(0, 10))
-        tk.Label(
-            top_sw2,
-            text="⚔️ Sinkronkan dengan Mode Auto Hunt",
-            bg="#222428",
-            fg="#e1e2e6",
-            font=("Segoe UI", 9)
-        ).pack(side=tk.LEFT)
+        top_sw2 = ctk.CTkFrame(top_inner, fg_color="transparent")
+        top_sw2.pack(fill=tk.X, pady=(2, 8))
+        self.sw_pot_sync = self._make_obsidian_switch(
+            top_sw2, variable=self.var_pot_sync_hunt, text="⚔️ Sinkronkan dengan Mode Auto Hunt",
+            command=self._save_pot_settings, text_color="#D1D5DB", bold=False
+        )
+        self.sw_pot_sync.pack(side=tk.LEFT)
 
         # Timing inputs
-        timing_row = tk.Frame(top_frame, bg="#222428")
-        timing_row.pack(fill=tk.X, pady=(2, 6))
+        timing_row = ctk.CTkFrame(top_inner, fg_color="transparent")
+        timing_row.pack(fill=tk.X, pady=(0, 8))
 
-        tk.Label(timing_row, text="⏱️ Cooldown Pot HP/TP (detik):", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.entry_pot_cooldown = tk.Entry(timing_row, width=5, bg="#0d1117", fg="#58a6ff", insertbackground="#ffffff", font=("Segoe UI", 9, "bold"), relief="solid", bd=1)
+        ctk.CTkLabel(timing_row, text="⏱️ CD Pot (s):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_pot_cooldown = self._make_obsidian_entry(timing_row, width=56, font_color="#60A5FA")
         self.entry_pot_cooldown.insert(0, str(hp_cfg.get("cooldown_sec", 1.0)))
-        self.entry_pot_cooldown.pack(side=tk.LEFT, padx=(4, 16))
+        self.entry_pot_cooldown.pack(side=tk.LEFT, padx=(4, 14))
 
-        tk.Label(timing_row, text="🔍 Interval Cek Bar (detik):", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.entry_pot_interval = tk.Entry(timing_row, width=5, bg="#0d1117", fg="#58a6ff", insertbackground="#ffffff", font=("Segoe UI", 9, "bold"), relief="solid", bd=1)
+        ctk.CTkLabel(timing_row, text="🔍 Interval Cek (s):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_pot_interval = self._make_obsidian_entry(timing_row, width=56, font_color="#60A5FA")
         self.entry_pot_interval.insert(0, str(pot_cfg.get("check_interval_sec", 0.20)))
         self.entry_pot_interval.pack(side=tk.LEFT, padx=(4, 0))
 
         # Buttons bar
-        btn_bar = tk.Frame(top_frame, bg="#222428")
-        btn_bar.pack(fill=tk.X, pady=(6, 0))
+        btn_bar = ctk.CTkFrame(top_inner, fg_color="transparent")
+        btn_bar.pack(fill=tk.X)
 
-        btn_save_pot = ModernButton(
-            btn_bar,
-            text="💾 Simpan Pengaturan",
-            font=("Segoe UI", 8, "bold"),
-            bg="#222428",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=30,
-            command=self._save_pot_settings
+        self._make_obsidian_btn(
+            btn_bar, "💾 Simpan", command=self._save_pot_settings, variant="success", height=30, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        self.btn_pot_toggle = self._make_obsidian_btn(
+            btn_bar, "▶️ Mulai Auto Pot", command=self._toggle_pot_standalone, variant="primary", height=30, font_size=10
         )
-        btn_save_pot.pack(side=tk.LEFT, padx=(0, 8))
+        self.btn_pot_toggle.pack(side=tk.LEFT, padx=(0, 6))
 
-        self.btn_pot_toggle = ModernButton(
+        self._make_obsidian_btn(
+            btn_bar, "🔍 Tes Bar", command=lambda: self.test_pot_reading(show_dialog=True), variant="warning", height=30, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+
+        self.lbl_pot_running_status = ctk.CTkLabel(
             btn_bar,
-            text="▶️ Jalankan Auto Pot",
-            font=("Segoe UI", 8, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
+            text="○ NONAKTIF",
+            font=("Consolas", 10, "bold"),
+            fg_color="#0E121A",
+            text_color="#9CA3AF",
             corner_radius=6,
-            height=30,
-            command=self._toggle_pot_standalone
+            height=26,
+            padx=8
         )
-        self.btn_pot_toggle.pack(side=tk.LEFT, padx=(0, 8))
-
-        btn_check_hud = ModernButton(
-            btn_bar,
-            text="🔍 Tes Baca HP & TP",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#d29922",
-            hover_bg="#e3b341",
-            fg="#0d1117",
-            corner_radius=6,
-            height=30,
-            command=lambda: self.test_pot_reading(show_dialog=True)
-        )
-        btn_check_hud.pack(side=tk.LEFT, padx=(0, 8))
-
-        self.lbl_pot_running_status = tk.Label(btn_bar, text="○ NONAKTIF", font=("Segoe UI", 8, "bold"), bg="#18191c", fg="#8b949e", padx=8, pady=3, relief="solid", bd=1)
-        self.lbl_pot_running_status.pack(side=tk.LEFT, padx=6)
+        self.lbl_pot_running_status.pack(side=tk.RIGHT)
 
         # 2. HP Section Card
         hp_box = hp_cfg.get("box", {"x": 4, "y": 54, "w": 214, "h": 14})
-        hp_frame = tk.Frame(container, bg="#222428", padx=14, pady=12, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        hp_frame.pack(fill=tk.X, pady=6)
-
-        lbl_hp_card_title = tk.Label(
-            hp_frame,
-            text="❤️ PENGATURAN AUTO POT HP",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#f85149"
+        _, hp_inner, _ = self._make_obsidian_card(
+            container, "❤️ PENGATURAN AUTO POT HP", title_color="#EF4444", bottom_pad=8
         )
-        lbl_hp_card_title.pack(anchor=tk.W, pady=(0, 8))
 
-        hp_top = tk.Frame(hp_frame, bg="#222428")
+        hp_top = ctk.CTkFrame(hp_inner, fg_color="transparent")
         hp_top.pack(fill=tk.X, pady=(0, 6))
 
-        self.lbl_hp_coords = tk.Label(
+        self.lbl_hp_coords = ctk.CTkLabel(
             hp_top,
             text=f"HP box: X={hp_box.get('x', 4)} Y={hp_box.get('y', 54)} W={hp_box.get('w', 214)} H={hp_box.get('h', 14)}",
-            font=("Consolas", 9, "bold"),
-            bg="#18191c",
-            fg="#e1e2e6",
-            relief="solid",
-            bd=1,
-            padx=8,
-            pady=3
+            font=("Consolas", 10, "bold"),
+            fg_color="#0E121A",
+            text_color="#F3F4F6",
+            corner_radius=6,
+            height=26,
+            padx=8
         )
-        self.lbl_hp_coords.pack(side=tk.LEFT, padx=(0, 10))
+        self.lbl_hp_coords.pack(side=tk.LEFT)
 
-        ModernButton(
-            hp_top,
-            text="🎯 Kalibrasi Kotak HP",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#b62324",
-            hover_bg="#da3633",
-            corner_radius=6,
-            height=28,
-            command=self.calibrate_hp_box
-        ).pack(side=tk.RIGHT)
+        hp_top_btns = ctk.CTkFrame(hp_inner, fg_color="transparent")
+        hp_top_btns.pack(fill=tk.X, pady=(0, 8))
 
-        ModernButton(
-            hp_top,
-            text="🔍 Deteksi Otomatis",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            btn_bg="#30363d",
-            hover_bg="#484f58",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=28,
-            command=self.auto_detect_pot_bars
-        ).pack(side=tk.RIGHT, padx=(0, 6))
+        self._make_obsidian_btn(
+            hp_top_btns, "🎯 Kalibrasi Kotak HP", command=self.calibrate_hp_box, variant="danger", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            hp_top_btns, "🔍 Deteksi Otomatis", command=self.auto_detect_pot_bars, variant="secondary", height=28, font_size=10, bold=False
+        ).pack(side=tk.LEFT)
 
-        # HP Trigger controls
-        hp_ctrl = tk.Frame(hp_frame, bg="#222428")
-        hp_ctrl.pack(fill=tk.X, pady=4)
+        # HP Trigger controls (clean 2 rows to prevent clipping in 520px compact)
+        hp_ctrl_sw = ctk.CTkFrame(hp_inner, fg_color="transparent")
+        hp_ctrl_sw.pack(fill=tk.X, pady=(0, 4))
 
         self.var_hp_enabled = tk.BooleanVar(value=hp_cfg.get("enabled", True))
-        self.sw_hp = ModernSwitch(hp_ctrl, variable=self.var_hp_enabled, command=self._save_pot_settings)
-        self.sw_hp.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(hp_ctrl, text="Aktifkan HP Auto Pot", font=("Segoe UI", 9, "bold"), bg="#222428", fg="#e1e2e6").pack(side=tk.LEFT, padx=(0, 14))
+        self.sw_hp = self._make_obsidian_switch(
+            hp_ctrl_sw, variable=self.var_hp_enabled, text="Aktifkan HP Auto Pot", command=self._save_pot_settings
+        )
+        self.sw_hp.pack(side=tk.LEFT)
 
-        tk.Label(hp_ctrl, text="HP Trigger Threshold (%):", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.entry_hp_threshold = tk.Entry(hp_ctrl, width=5, bg="#0d1117", fg="#f85149", insertbackground="#ffffff", font=("Segoe UI", 9, "bold"), relief="solid", bd=1)
+        hp_ctrl = ctk.CTkFrame(hp_inner, fg_color="transparent")
+        hp_ctrl.pack(fill=tk.X, pady=(0, 6))
+
+        ctk.CTkLabel(hp_ctrl, text="Threshold (%):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_hp_threshold = self._make_obsidian_entry(hp_ctrl, width=54, font_color="#EF4444")
         self.entry_hp_threshold.insert(0, str(hp_cfg.get("threshold_pct", 50)))
-        self.entry_hp_threshold.pack(side=tk.LEFT, padx=(4, 16))
+        self.entry_hp_threshold.pack(side=tk.LEFT, padx=(4, 14))
 
-        tk.Label(hp_ctrl, text="Tombol Hotkey HP:", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
+        ctk.CTkLabel(hp_ctrl, text="Hotkey:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
         valid_keys = ["f9", "f10", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "e", "r", "f"]
-        self.combo_hp_key = ttk.Combobox(hp_ctrl, values=valid_keys, width=5, state="readonly", font=("Segoe UI", 9))
+        self.combo_hp_key = self._make_obsidian_combo(hp_ctrl, valid_keys, width=72)
         current_hp_k = str(hp_cfg.get("key", "f9")).lower()
         self.combo_hp_key.set(current_hp_k if current_hp_k in valid_keys else "f9")
         self.combo_hp_key.pack(side=tk.LEFT, padx=(4, 0))
 
-        # HP Status row with visual health bar
-        hp_stat = tk.Frame(hp_frame, bg="#18191c", padx=12, pady=8, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        hp_stat.pack(fill=tk.X, pady=(6, 0))
+        # HP Status box matching Dashboard HUD
+        hp_stat = ctk.CTkFrame(hp_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        hp_stat.pack(fill=tk.X, pady=(2, 0))
+        hp_stat_pad = ctk.CTkFrame(hp_stat, fg_color="transparent")
+        hp_stat_pad.pack(fill=tk.X, padx=10, pady=8)
 
-        hp_stat_header = tk.Frame(hp_stat, bg="#18191c")
-        hp_stat_header.pack(fill=tk.X, pady=(0, 4))
-        self.lbl_hp_status = tk.Label(hp_stat_header, text="❤️ HP: Standby", font=("Segoe UI", 9, "bold"), bg="#18191c", fg="#8b949e")
+        hp_stat_header = ctk.CTkFrame(hp_stat_pad, fg_color="transparent")
+        hp_stat_header.pack(fill=tk.X, pady=(0, 6))
+        self.lbl_hp_status = ctk.CTkLabel(hp_stat_header, text="❤️ HP: Standby", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF")
         self.lbl_hp_status.pack(side=tk.LEFT)
-        self.lbl_hp_count = tk.Label(hp_stat_header, text="Total Pot Diminum: 0", font=("Segoe UI", 9), bg="#18191c", fg="#c9d1d9")
+        self.lbl_hp_count = ctk.CTkLabel(hp_stat_header, text="Total Pot Diminum: 0", font=("Consolas", 10), text_color="#D1D5DB")
         self.lbl_hp_count.pack(side=tk.RIGHT)
 
-        self.bar_hp = ModernProgressBar(hp_stat, height=22, fill_color="#2ea043")
-        self.bar_hp.pack(fill=tk.X, expand=True)
+        self.bar_hp = ctk.CTkProgressBar(hp_stat_pad, height=10, corner_radius=5, fg_color="#1F2937", progress_color="#10B981")
+        self.bar_hp.pack(fill=tk.X)
+        self.bar_hp.set(0.0)
 
         # 3. Emergency Protect / Heal Skill Section Card
-        prot_frame = tk.Frame(container, bg="#222428", padx=14, pady=12, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        prot_frame.pack(fill=tk.X, pady=6)
-
-        lbl_prot_card_title = tk.Label(
-            prot_frame,
-            text="🛡️ SKILL PROTEKSI DARURAT",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#d29922"
+        _, prot_inner, _ = self._make_obsidian_card(
+            container, "🛡️ SKILL PROTEKSI DARURAT", title_color="#F59E0B", bottom_pad=8
         )
-        lbl_prot_card_title.pack(anchor=tk.W, pady=(0, 6))
 
-        prot_desc = tk.Label(
-            prot_frame,
-            text="💡 Terhubung dengan kalibrasi HP di atas. Saat HP mencapai batas darurat, makro otomatis menekan skill protect/heal.",
-            font=("Segoe UI", 8, "italic"),
-            bg="#222428",
-            fg="#7ee787"
-        )
-        prot_desc.pack(anchor=tk.W, pady=(0, 6))
+        ctk.CTkLabel(
+            prot_inner,
+            text="💡 Terhubung dengan kalibrasi HP di atas. Saat HP di bawah batas darurat, makro menekan skill protect/heal.",
+            font=("Segoe UI", 10, "italic"),
+            text_color="#10B981",
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=360 if self.is_compact_mode else 620
+        ).pack(fill=tk.X, pady=(0, 6))
 
-        prot_ctrl = tk.Frame(prot_frame, bg="#222428")
-        prot_ctrl.pack(fill=tk.X, pady=4)
+        prot_sw_row = ctk.CTkFrame(prot_inner, fg_color="transparent")
+        prot_sw_row.pack(fill=tk.X, pady=(0, 4))
 
         self.var_protect_enabled = tk.BooleanVar(value=prot_cfg.get("enabled", False))
-        self.sw_protect = ModernSwitch(prot_ctrl, variable=self.var_protect_enabled, command=self._save_pot_settings)
-        self.sw_protect.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(prot_ctrl, text="Aktifkan Protect / Heal", font=("Segoe UI", 9, "bold"), bg="#222428", fg="#e1e2e6").pack(side=tk.LEFT, padx=(0, 14))
+        self.sw_protect = self._make_obsidian_switch(
+            prot_sw_row, variable=self.var_protect_enabled, text="Aktifkan Protect / Heal", command=self._save_pot_settings
+        )
+        self.sw_protect.pack(side=tk.LEFT)
 
-        tk.Label(prot_ctrl, text="Trigger Threshold (%):", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.entry_protect_threshold = tk.Entry(prot_ctrl, width=5, bg="#0d1117", fg="#e3b341", insertbackground="#ffffff", font=("Segoe UI", 9, "bold"), relief="solid", bd=1)
+        prot_ctrl = ctk.CTkFrame(prot_inner, fg_color="transparent")
+        prot_ctrl.pack(fill=tk.X, pady=(0, 6))
+
+        ctk.CTkLabel(prot_ctrl, text="Trigger (%):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_protect_threshold = self._make_obsidian_entry(prot_ctrl, width=50, font_color="#F59E0B")
         self.entry_protect_threshold.insert(0, str(prot_cfg.get("threshold_pct", 30)))
-        self.entry_protect_threshold.pack(side=tk.LEFT, padx=(4, 16))
+        self.entry_protect_threshold.pack(side=tk.LEFT, padx=(4, 10))
 
-        tk.Label(prot_ctrl, text="Hotkey Skill:", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.combo_protect_key = ttk.Combobox(prot_ctrl, values=valid_keys, width=5, state="readonly", font=("Segoe UI", 9))
+        ctk.CTkLabel(prot_ctrl, text="Key:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.combo_protect_key = self._make_obsidian_combo(prot_ctrl, valid_keys, width=64)
         current_prot_k = str(prot_cfg.get("key", "1")).lower()
         self.combo_protect_key.set(current_prot_k if current_prot_k in valid_keys else "1")
-        self.combo_protect_key.pack(side=tk.LEFT, padx=(4, 16))
+        self.combo_protect_key.pack(side=tk.LEFT, padx=(4, 10))
 
-        tk.Label(prot_ctrl, text="Cooldown Skill (s):", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.entry_protect_cooldown = tk.Entry(prot_ctrl, width=5, bg="#0d1117", fg="#58a6ff", insertbackground="#ffffff", font=("Segoe UI", 9, "bold"), relief="solid", bd=1)
+        ctk.CTkLabel(prot_ctrl, text="CD (s):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_protect_cooldown = self._make_obsidian_entry(prot_ctrl, width=50, font_color="#60A5FA")
         self.entry_protect_cooldown.insert(0, str(prot_cfg.get("cooldown_sec", 10.0)))
         self.entry_protect_cooldown.pack(side=tk.LEFT, padx=(4, 0))
 
-        prot_stat = tk.Frame(prot_frame, bg="#18191c", padx=10, pady=6, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        prot_stat.pack(fill=tk.X, pady=(6, 0))
+        prot_stat = ctk.CTkFrame(prot_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        prot_stat.pack(fill=tk.X, pady=(2, 0))
+        prot_stat_pad = ctk.CTkFrame(prot_stat, fg_color="transparent")
+        prot_stat_pad.pack(fill=tk.X, padx=10, pady=7)
 
-        self.lbl_protect_status = tk.Label(prot_stat, text="Protect: Standby", font=("Segoe UI", 9, "bold"), bg="#18191c", fg="#8b949e")
+        self.lbl_protect_status = ctk.CTkLabel(prot_stat_pad, text="Protect: Standby", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF")
         self.lbl_protect_status.pack(side=tk.LEFT)
 
-        self.lbl_protect_count = tk.Label(prot_stat, text="Total Skill Keluar: 0", font=("Segoe UI", 9), bg="#18191c", fg="#c9d1d9")
+        self.lbl_protect_count = ctk.CTkLabel(prot_stat_pad, text="Total Skill Keluar: 0", font=("Consolas", 10), text_color="#D1D5DB")
         self.lbl_protect_count.pack(side=tk.RIGHT)
 
         # 4. TP Section Card
         tp_box = tp_cfg.get("box", {"x": 4, "y": 69, "w": 214, "h": 14})
-        tp_frame = tk.Frame(container, bg="#222428", padx=14, pady=12, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        tp_frame.pack(fill=tk.X, pady=6)
-
-        lbl_tp_card_title = tk.Label(
-            tp_frame,
-            text="💙 PENGATURAN AUTO POT TP",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
+        _, tp_inner, _ = self._make_obsidian_card(
+            container, "💙 PENGATURAN AUTO POT TP", title_color="#60A5FA", bottom_pad=8
         )
-        lbl_tp_card_title.pack(anchor=tk.W, pady=(0, 8))
 
-        tp_top = tk.Frame(tp_frame, bg="#222428")
+        tp_top = ctk.CTkFrame(tp_inner, fg_color="transparent")
         tp_top.pack(fill=tk.X, pady=(0, 6))
 
-        self.lbl_tp_coords = tk.Label(
+        self.lbl_tp_coords = ctk.CTkLabel(
             tp_top,
             text=f"TP box: X={tp_box.get('x', 4)} Y={tp_box.get('y', 69)} W={tp_box.get('w', 214)} H={tp_box.get('h', 14)}",
-            font=("Consolas", 9, "bold"),
-            bg="#18191c",
-            fg="#e1e2e6",
-            relief="solid",
-            bd=1,
-            padx=8,
-            pady=3
+            font=("Consolas", 10, "bold"),
+            fg_color="#0E121A",
+            text_color="#F3F4F6",
+            corner_radius=6,
+            height=26,
+            padx=8
         )
-        self.lbl_tp_coords.pack(side=tk.LEFT, padx=(0, 10))
+        self.lbl_tp_coords.pack(side=tk.LEFT)
 
-        ModernButton(
-            tp_top,
-            text="🎯 Kalibrasi Kotak TP",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=28,
-            command=self.calibrate_tp_box
-        ).pack(side=tk.RIGHT)
+        tp_top_btns = ctk.CTkFrame(tp_inner, fg_color="transparent")
+        tp_top_btns.pack(fill=tk.X, pady=(0, 8))
 
-        ModernButton(
-            tp_top,
-            text="🔍 Deteksi Otomatis",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            btn_bg="#30363d",
-            hover_bg="#484f58",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=28,
-            command=self.auto_detect_pot_bars
-        ).pack(side=tk.RIGHT, padx=(0, 6))
+        self._make_obsidian_btn(
+            tp_top_btns, "🎯 Kalibrasi Kotak TP", command=self.calibrate_tp_box, variant="primary", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            tp_top_btns, "🔍 Deteksi Otomatis", command=self.auto_detect_pot_bars, variant="secondary", height=28, font_size=10, bold=False
+        ).pack(side=tk.LEFT)
 
         # TP Trigger controls
-        tp_ctrl = tk.Frame(tp_frame, bg="#222428")
-        tp_ctrl.pack(fill=tk.X, pady=4)
+        tp_ctrl_sw = ctk.CTkFrame(tp_inner, fg_color="transparent")
+        tp_ctrl_sw.pack(fill=tk.X, pady=(0, 4))
 
         self.var_tp_enabled = tk.BooleanVar(value=tp_cfg.get("enabled", True))
-        self.sw_tp = ModernSwitch(tp_ctrl, variable=self.var_tp_enabled, command=self._save_pot_settings)
-        self.sw_tp.pack(side=tk.LEFT, padx=(0, 8))
-        tk.Label(tp_ctrl, text="Aktifkan TP Auto Pot", font=("Segoe UI", 9, "bold"), bg="#222428", fg="#e1e2e6").pack(side=tk.LEFT, padx=(0, 14))
+        self.sw_tp = self._make_obsidian_switch(
+            tp_ctrl_sw, variable=self.var_tp_enabled, text="Aktifkan TP Auto Pot", command=self._save_pot_settings
+        )
+        self.sw_tp.pack(side=tk.LEFT)
 
-        tk.Label(tp_ctrl, text="TP Trigger Threshold (%):", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.entry_tp_threshold = tk.Entry(tp_ctrl, width=5, bg="#0d1117", fg="#58a6ff", insertbackground="#ffffff", font=("Segoe UI", 9, "bold"), relief="solid", bd=1)
+        tp_ctrl = ctk.CTkFrame(tp_inner, fg_color="transparent")
+        tp_ctrl.pack(fill=tk.X, pady=(0, 6))
+
+        ctk.CTkLabel(tp_ctrl, text="Threshold (%):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_tp_threshold = self._make_obsidian_entry(tp_ctrl, width=54, font_color="#60A5FA")
         self.entry_tp_threshold.insert(0, str(tp_cfg.get("threshold_pct", 50)))
-        self.entry_tp_threshold.pack(side=tk.LEFT, padx=(4, 16))
+        self.entry_tp_threshold.pack(side=tk.LEFT, padx=(4, 14))
 
-        tk.Label(tp_ctrl, text="Tombol Hotkey TP:", font=("Segoe UI", 9), bg="#222428", fg="#8b949e").pack(side=tk.LEFT)
-        self.combo_tp_key = ttk.Combobox(tp_ctrl, values=valid_keys, width=5, state="readonly", font=("Segoe UI", 9))
+        ctk.CTkLabel(tp_ctrl, text="Hotkey:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.combo_tp_key = self._make_obsidian_combo(tp_ctrl, valid_keys, width=72)
         current_tp_k = str(tp_cfg.get("key", "f10")).lower()
         self.combo_tp_key.set(current_tp_k if current_tp_k in valid_keys else "f10")
         self.combo_tp_key.pack(side=tk.LEFT, padx=(4, 0))
 
-        # TP Status row with visual mana bar
-        tp_stat = tk.Frame(tp_frame, bg="#18191c", padx=12, pady=8, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        tp_stat.pack(fill=tk.X, pady=(6, 0))
+        # TP Status box matching Dashboard HUD
+        tp_stat = ctk.CTkFrame(tp_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        tp_stat.pack(fill=tk.X, pady=(2, 0))
+        tp_stat_pad = ctk.CTkFrame(tp_stat, fg_color="transparent")
+        tp_stat_pad.pack(fill=tk.X, padx=10, pady=8)
 
-        tp_stat_header = tk.Frame(tp_stat, bg="#18191c")
-        tp_stat_header.pack(fill=tk.X, pady=(0, 4))
-        self.lbl_tp_status = tk.Label(tp_stat_header, text="💙 TP/Prana: Standby", font=("Segoe UI", 9, "bold"), bg="#18191c", fg="#8b949e")
+        tp_stat_header = ctk.CTkFrame(tp_stat_pad, fg_color="transparent")
+        tp_stat_header.pack(fill=tk.X, pady=(0, 6))
+        self.lbl_tp_status = ctk.CTkLabel(tp_stat_header, text="💙 TP/Prana: Standby", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF")
         self.lbl_tp_status.pack(side=tk.LEFT)
-        self.lbl_tp_count = tk.Label(tp_stat_header, text="Total Pot Diminum: 0", font=("Segoe UI", 9), bg="#18191c", fg="#c9d1d9")
+        self.lbl_tp_count = ctk.CTkLabel(tp_stat_header, text="Total Pot Diminum: 0", font=("Consolas", 10), text_color="#D1D5DB")
         self.lbl_tp_count.pack(side=tk.RIGHT)
 
-        self.bar_tp = ModernProgressBar(tp_stat, height=22, fill_color="#1f6feb")
-        self.bar_tp.pack(fill=tk.X, expand=True)
+        self.bar_tp = ctk.CTkProgressBar(tp_stat_pad, height=10, corner_radius=5, fg_color="#1F2937", progress_color="#3B82F6")
+        self.bar_tp.pack(fill=tk.X)
+        self.bar_tp.set(0.0)
 
         # 5. Manual Coordinate Fine-Tuning Card
-        manual_frame = tk.Frame(container, bg="#222428", padx=14, pady=12, highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat")
-        manual_frame.pack(fill=tk.X, pady=6)
-
-        lbl_manual_title = tk.Label(
-            manual_frame,
-            text="🛠️ PENYESUAIAN MANUAL KOORDINAT BAR (FINE-TUNING)",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            fg="#8b949e"
+        _, manual_inner, _ = self._make_obsidian_card(
+            container, "🛠️ PENYESUAIAN MANUAL KOORDINAT BAR (FINE-TUNING)", title_color="#9CA3AF", bottom_pad=4
         )
-        lbl_manual_title.pack(anchor=tk.W, pady=(0, 6))
 
-        m_desc = tk.Label(manual_frame, text="Masukkan angka X, Y, W, H langsung jika ingin mengatur pergeseran per-pixel:", font=("Segoe UI", 8), bg="#222428", fg="#8b949e")
-        m_desc.pack(anchor=tk.W, pady=(0, 6))
+        ctk.CTkLabel(
+            manual_inner,
+            text="Masukkan angka X, Y, W, H langsung untuk mengatur pergeseran per-pixel:",
+            font=("Segoe UI", 10),
+            text_color="#9CA3AF",
+            anchor=tk.W
+        ).pack(fill=tk.X, pady=(0, 6))
 
         # HP manual entries
-        hp_m_row = tk.Frame(manual_frame, bg="#222428")
+        hp_m_row = ctk.CTkFrame(manual_inner, fg_color="transparent")
         hp_m_row.pack(fill=tk.X, pady=2)
-        tk.Label(hp_m_row, text="HP Box:", font=("Segoe UI", 8, "bold"), bg="#222428", fg="#f85149", width=8, anchor=tk.W).pack(side=tk.LEFT)
+        ctk.CTkLabel(hp_m_row, text="HP Box:", font=("Segoe UI", 10, "bold"), text_color="#EF4444", width=56, anchor=tk.W).pack(side=tk.LEFT)
         self.e_hp_x = self._make_coord_entry(hp_m_row, "X:", hp_box.get("x", 4))
         self.e_hp_y = self._make_coord_entry(hp_m_row, "Y:", hp_box.get("y", 54))
         self.e_hp_w = self._make_coord_entry(hp_m_row, "W:", hp_box.get("w", 214))
         self.e_hp_h = self._make_coord_entry(hp_m_row, "H:", hp_box.get("h", 14))
 
         # TP manual entries
-        tp_m_row = tk.Frame(manual_frame, bg="#222428")
+        tp_m_row = ctk.CTkFrame(manual_inner, fg_color="transparent")
         tp_m_row.pack(fill=tk.X, pady=2)
-        tk.Label(tp_m_row, text="TP Box:", font=("Segoe UI", 8, "bold"), bg="#222428", fg="#58a6ff", width=8, anchor=tk.W).pack(side=tk.LEFT)
+        ctk.CTkLabel(tp_m_row, text="TP Box:", font=("Segoe UI", 10, "bold"), text_color="#60A5FA", width=56, anchor=tk.W).pack(side=tk.LEFT)
         self.e_tp_x = self._make_coord_entry(tp_m_row, "X:", tp_box.get("x", 4))
         self.e_tp_y = self._make_coord_entry(tp_m_row, "Y:", tp_box.get("y", 69))
         self.e_tp_w = self._make_coord_entry(tp_m_row, "W:", tp_box.get("w", 214))
         self.e_tp_h = self._make_coord_entry(tp_m_row, "H:", tp_box.get("h", 14))
 
-        ModernButton(
-            manual_frame,
-            text="📐 Terapkan Koordinat Manual",
-            font=("Segoe UI", 8),
-            bg="#222428",
-            btn_bg="#30363d",
-            hover_bg="#484f58",
-            fg="#c9d1d9",
-            corner_radius=6,
-            height=28,
-            command=self._save_manual_coords
-        ).pack(anchor=tk.W, pady=(6, 0))
+        self._make_obsidian_btn(
+            manual_inner, "📐 Terapkan Koordinat Manual", command=self._save_manual_coords, variant="secondary", height=30, font_size=10, bold=False
+        ).pack(anchor=tk.W, pady=(8, 0))
 
         # Start periodic update for Pot tab
         self.after(300, self._update_pot_status)
@@ -5333,8 +5450,8 @@ class FarmerGUI(tk.Tk):
         hp_box = pot_cfg.get("hp", {}).get("box", {"x": 4, "y": 54, "w": 214, "h": 14})
         tp_box = pot_cfg.get("tp", {}).get("box", {"x": 4, "y": 69, "w": 214, "h": 14})
 
-        self.lbl_hp_coords.config(text=f"HP box: X={hp_box.get('x', 4)} Y={hp_box.get('y', 54)} W={hp_box.get('w', 214)} H={hp_box.get('h', 14)}")
-        self.lbl_tp_coords.config(text=f"TP box: X={tp_box.get('x', 4)} Y={tp_box.get('y', 69)} W={tp_box.get('w', 214)} H={tp_box.get('h', 14)}")
+        self.lbl_hp_coords.configure(text=f"HP box: X={hp_box.get('x', 4)} Y={hp_box.get('y', 54)} W={hp_box.get('w', 214)} H={hp_box.get('h', 14)}")
+        self.lbl_tp_coords.configure(text=f"TP box: X={tp_box.get('x', 4)} Y={tp_box.get('y', 69)} W={tp_box.get('w', 214)} H={tp_box.get('h', 14)}")
 
         for entry, val in [(self.e_hp_x, hp_box.get("x", 4)), (self.e_hp_y, hp_box.get("y", 54)),
                            (self.e_hp_w, hp_box.get("w", 214)), (self.e_hp_h, hp_box.get("h", 14)),
@@ -5361,68 +5478,87 @@ class FarmerGUI(tk.Tk):
 
         if hp_pct is not None:
             if hp_pct <= prot_thresh and getattr(self, "var_protect_enabled", tk.BooleanVar(value=False)).get():
-                prot_color = "#f85149"
+                prot_color = "#EF4444"
                 prot_tag = "[KRITIS - TRIGGER PROTECT/HEAL]"
             else:
-                prot_color = "#7ee787" if hp_pct > prot_thresh else "#e3b341"
+                prot_color = "#10B981" if hp_pct > prot_thresh else "#F59E0B"
                 prot_tag = "[Standby]"
             if hasattr(self, "lbl_protect_status"):
-                self.lbl_protect_status.config(text=f"🛡️ Protect/Heal Status: {prot_tag}", fg=prot_color)
+                self.lbl_protect_status.configure(text=f"🛡️ Protect/Heal Status: {prot_tag}", text_color=prot_color)
 
             if hp_pct <= hp_thresh:
-                color = "#f85149"
+                color = "#EF4444"
                 tag = "[MINUM POT]"
             elif hp_pct <= 75.0:
-                color = "#e3b341"
+                color = "#F59E0B"
                 tag = "[Waspada]"
             else:
-                color = "#7ee787"
+                color = "#10B981"
                 tag = "[Aman]"
-            self.lbl_hp_status.config(text=f"❤️ HP Saat Ini: {hp_pct:.1f}% {tag}", fg=color)
+            self.lbl_hp_status.configure(text=f"❤️ HP Saat Ini: {hp_pct:.1f}% {tag}", text_color=color)
             if hasattr(self, "bar_hp"):
-                self.bar_hp.set_value(hp_pct, text=f"❤️ HP: {hp_pct:.1f}%  {tag}", is_hp=True)
+                self.bar_hp.configure(progress_color=color)
+                self.bar_hp.set(max(0.0, min(1.0, hp_pct / 100.0)))
             if hasattr(self, "dash_bar_hp"):
-                self.dash_bar_hp.set_value(hp_pct, text=f"❤️ HP: {hp_pct:.1f}%  {tag}", is_hp=True)
+                self.dash_bar_hp.configure(progress_color=color)
+                self.dash_bar_hp.set(max(0.0, min(1.0, hp_pct / 100.0)))
+            if hasattr(self, "lbl_dash_hp_pct"):
+                self.lbl_dash_hp_pct.configure(text=f"{hp_pct:.1f}%  {tag}", text_color=color)
         else:
-            self.lbl_hp_status.config(text="❤️ HP: Tidak terbaca", fg="#8b949e")
+            self.lbl_hp_status.configure(text="❤️ HP: Tidak terbaca", text_color="#9CA3AF")
             if hasattr(self, "bar_hp"):
-                self.bar_hp.set_value(0, text="❤️ HP: Tidak terbaca", is_hp=True)
+                self.bar_hp.configure(progress_color="#374151")
+                self.bar_hp.set(0.0)
             if hasattr(self, "dash_bar_hp"):
-                self.dash_bar_hp.set_value(0, text="❤️ HP: Standby / Tidak terbaca", is_hp=True)
+                self.dash_bar_hp.configure(progress_color="#374151")
+                self.dash_bar_hp.set(0.0)
+            if hasattr(self, "lbl_dash_hp_pct"):
+                self.lbl_dash_hp_pct.configure(text="Standby / N/A", text_color="#9CA3AF")
             if hasattr(self, "lbl_protect_status"):
-                self.lbl_protect_status.config(text="🛡️ Protect/Heal: Standby", fg="#8b949e")
+                self.lbl_protect_status.configure(text="🛡️ Protect/Heal: Standby", text_color="#9CA3AF")
 
         if tp_pct is not None:
             if tp_pct <= tp_thresh:
-                color = "#f85149"
+                bar_color = "#EF4444"
+                txt_color = "#EF4444"
                 tag = "[MINUM POT]"
             elif tp_pct <= 75.0:
-                color = "#e3b341"
+                bar_color = "#F59E0B"
+                txt_color = "#F59E0B"
                 tag = "[Waspada]"
             else:
-                color = "#58a6ff"
+                bar_color = "#3B82F6"
+                txt_color = "#60A5FA"
                 tag = "[Aman]"
-            self.lbl_tp_status.config(text=f"💙 TP Saat Ini: {tp_pct:.1f}% {tag}", fg=color)
+            self.lbl_tp_status.configure(text=f"💙 TP Saat Ini: {tp_pct:.1f}% {tag}", text_color=txt_color)
             if hasattr(self, "bar_tp"):
-                self.bar_tp.set_value(tp_pct, text=f"💙 TP: {tp_pct:.1f}%  {tag}", is_hp=False)
+                self.bar_tp.configure(progress_color=bar_color)
+                self.bar_tp.set(max(0.0, min(1.0, tp_pct / 100.0)))
             if hasattr(self, "dash_bar_tp"):
-                self.dash_bar_tp.set_value(tp_pct, text=f"💙 TP: {tp_pct:.1f}%  {tag}", is_hp=False)
+                self.dash_bar_tp.configure(progress_color=bar_color)
+                self.dash_bar_tp.set(max(0.0, min(1.0, tp_pct / 100.0)))
+            if hasattr(self, "lbl_dash_tp_pct"):
+                self.lbl_dash_tp_pct.configure(text=f"{tp_pct:.1f}%  {tag}", text_color=txt_color)
         else:
-            self.lbl_tp_status.config(text="💙 TP: Tidak terbaca", fg="#8b949e")
+            self.lbl_tp_status.configure(text="💙 TP: Tidak terbaca", text_color="#9CA3AF")
             if hasattr(self, "bar_tp"):
-                self.bar_tp.set_value(0, text="💙 TP: Tidak terbaca", is_hp=False)
+                self.bar_tp.configure(progress_color="#374151")
+                self.bar_tp.set(0.0)
             if hasattr(self, "dash_bar_tp"):
-                self.dash_bar_tp.set_value(0, text="💙 TP: Standby / Tidak terbaca", is_hp=False)
+                self.dash_bar_tp.configure(progress_color="#374151")
+                self.dash_bar_tp.set(0.0)
+            if hasattr(self, "lbl_dash_tp_pct"):
+                self.lbl_dash_tp_pct.configure(text="Standby / N/A", text_color="#9CA3AF")
 
         if hasattr(self, "lbl_dash_vitals_status"):
             if getattr(self, "is_character_dead", False):
-                self.lbl_dash_vitals_status.config(text="🚨 KARAKTER MATI", fg="#f85149")
+                self.lbl_dash_vitals_status.configure(text="MATI", text_color="#FFFFFF", fg_color="#7F1D1D")
             elif hp_pct is not None and hp_pct <= hp_thresh:
-                self.lbl_dash_vitals_status.config(text="⚠️ MINUM POT", fg="#f85149")
+                self.lbl_dash_vitals_status.configure(text="MINUM POT", text_color="#FCA5A5", fg_color="#7F1D1D")
             elif getattr(self.bot, "is_running", False) or getattr(self.bot.pots, "is_running", False):
-                self.lbl_dash_vitals_status.config(text="● RUNNING", fg="#7ee787")
+                self.lbl_dash_vitals_status.configure(text="● RUNNING", text_color="#10B981", fg_color="#0D2F26")
             else:
-                self.lbl_dash_vitals_status.config(text="○ STANDBY", fg="#8b949e")
+                self.lbl_dash_vitals_status.configure(text="STANDBY", text_color="#9CA3AF", fg_color="#1A2230")
 
     def _update_pot_status(self):
         try:
@@ -5433,17 +5569,17 @@ class FarmerGUI(tk.Tk):
             tp_pct = self.bot.pots.current_tp_pct
 
             if is_running:
-                self.btn_pot_toggle.config(text="⏹️ Hentikan Auto Pot", bg="#da3633", fg="#ffffff")
-                self.lbl_pot_running_status.config(text="● AUTO POT AKTIF", fg="#7ee787")
+                self.btn_pot_toggle.configure(text="⏹️ Hentikan Auto Pot", fg_color="#EF4444", hover_color="#DC2626", text_color="#FFFFFF")
+                self.lbl_pot_running_status.configure(text="● AUTO POT AKTIF", text_color="#10B981", fg_color="#0D2F26")
             else:
-                self.btn_pot_toggle.config(text="▶️ Mulai Auto Pot (Standalone)", bg="#1f6feb", fg="#ffffff")
-                self.lbl_pot_running_status.config(text="○ NONAKTIF", fg="#8b949e")
+                self.btn_pot_toggle.configure(text="▶️ Mulai Auto Pot", fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF")
+                self.lbl_pot_running_status.configure(text="○ NONAKTIF", text_color="#9CA3AF", fg_color="#0E121A")
 
-            self.lbl_hp_count.config(text=f"Total Diminum: {hp_cnt}")
-            self.lbl_tp_count.config(text=f"Total Diminum: {tp_cnt}")
+            self.lbl_hp_count.configure(text=f"Total Diminum: {hp_cnt}")
+            self.lbl_tp_count.configure(text=f"Total Diminum: {tp_cnt}")
             if hasattr(self, "lbl_protect_count"):
                 prot_cnt = getattr(self.bot.pots, "protect_skill_count", 0)
-                self.lbl_protect_count.config(text=f"Total Skill Keluar: {prot_cnt}")
+                self.lbl_protect_count.configure(text=f"Total Skill Keluar: {prot_cnt}")
 
             if is_running and hp_pct is not None and tp_pct is not None:
                 self._update_pot_labels_with_values(hp_pct, tp_pct)
@@ -5452,83 +5588,75 @@ class FarmerGUI(tk.Tk):
         self.after(300, self._update_pot_status)
 
     # =========================================================================
-    # TAB 9: Settings
+    # TAB 9: Settings - Obsidian Dark
     # =========================================================================
     def _build_settings_tab(self):
-        _, scroll_inner = self._create_scrollable_container(self.tab_settings, bg="#18191c")
-        container = tk.Frame(scroll_inner, bg="#18191c", padx=14, pady=12)
-        container.pack(fill=tk.BOTH, expand=True)
+        _, container = self._make_scroll_page(self.tab_settings)
+        wrap_val = 360 if self.is_compact_mode else 660
 
         # Card 1: Speed Slider Box (Issue #13)
-        speed_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        speed_card.pack(fill=tk.X, pady=(0, 10))
+        _, speed_inner, _ = self._make_obsidian_card(
+            container, "⚡ KECEPATAN MOUSE & PEMINDAHAN ITEM", title_color="#60A5FA", bottom_pad=8
+        )
 
-        tk.Label(
-            speed_card,
-            text="⚡ KECEPATAN MOUSE & PEMINDAHAN ITEM (NFR-1)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 4))
+        desc_sp_c = "Geser kiri untuk pelan (stabil), atau kanan hingga 10x lebih cepat:"
+        desc_sp_n = "Geser ke kiri untuk pergerakan pelan (stabil), atau ke kanan untuk kecepatan maksimal (hingga 10x lebih cepat):"
+        lbl_sp_desc = ctk.CTkLabel(
+            speed_inner,
+            text=desc_sp_c if self.is_compact_mode else desc_sp_n,
+            text_color="#9CA3AF",
+            font=("Segoe UI", 10),
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=wrap_val
+        )
+        lbl_sp_desc.pack(fill=tk.X, pady=(0, 8))
+        self._responsive_labels.append((lbl_sp_desc, desc_sp_c, desc_sp_n))
 
-        tk.Label(
-            speed_card,
-            text="Geser ke kiri untuk pergerakan pelan (stabil), atau ke kanan untuk kecepatan maksimal (hingga 10x lebih cepat):",
-            bg="#222428",
-            fg="#8b949e",
-            font=("Segoe UI", 8),
-            justify=tk.LEFT
-        ).pack(anchor=tk.W, pady=(0, 6))
-
-        slider_frame = tk.Frame(speed_card, bg="#222428")
+        slider_frame = ctk.CTkFrame(speed_inner, fg_color="transparent")
         slider_frame.pack(fill=tk.X, pady=2)
 
-        tk.Label(slider_frame, text="🐢 Pelan", font=("Segoe UI", 9, "bold"), bg="#222428", fg="#8b949e").pack(side=tk.LEFT, padx=(0, 10))
+        ctk.CTkLabel(slider_frame, text="🐢 Pelan", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF").pack(side=tk.LEFT, padx=(0, 8))
 
         cur_sp = int(self.config.get("delays", "speed_level", 5))
 
-        self.speed_scale = tk.Scale(
+        self.speed_scale = ctk.CTkSlider(
             slider_frame,
             from_=1,
             to=10,
-            orient=tk.HORIZONTAL,
-            bg="#161b22",
-            fg="#58a6ff",
-            troughcolor="#0d1117",
-            activebackground="#1f6feb",
-            highlightthickness=0,
-            font=("Segoe UI", 8),
+            number_of_steps=9,
+            fg_color="#1F2937",
+            progress_color="#3B82F6",
+            button_color="#60A5FA",
+            button_hover_color="#93C5FD",
+            height=18,
             command=self._on_speed_slider_change
         )
         self.speed_scale.set(cur_sp)
         self.speed_scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
-        tk.Label(slider_frame, text="⚡ 10x Maksimal", font=("Segoe UI", 9, "bold"), bg="#222428", fg="#3fb950").pack(side=tk.LEFT, padx=(10, 0))
+        ctk.CTkLabel(slider_frame, text="⚡ 10x", font=("Segoe UI", 10, "bold"), text_color="#10B981").pack(side=tk.LEFT, padx=(8, 0))
 
-        self.speed_status_lbl = tk.Label(
-            speed_card,
+        self.speed_status_lbl = ctk.CTkLabel(
+            speed_inner,
             text="",
-            bg="#222428",
-            fg="#3fb950",
-            font=("Segoe UI", 9, "bold")
+            text_color="#10B981",
+            font=("Segoe UI", 10, "bold"),
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=wrap_val
         )
-        self.speed_status_lbl.pack(anchor=tk.W, pady=(6, 0))
+        self.speed_status_lbl.pack(fill=tk.X, pady=(6, 0))
         self._update_speed_label(cur_sp)
 
         # Card 2: Advanced Fields Box
-        adv_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        adv_card.pack(fill=tk.X, pady=(0, 10))
+        _, adv_inner, _ = self._make_obsidian_card(
+            container, "⚙️ PARAMETER DELAY & TIMEOUT", title_color="#9CA3AF", bottom_pad=8
+        )
 
-        tk.Label(
-            adv_card,
-            text="⚙️ PARAMETER DELAY & TIMEOUT",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#8b949e"
-        ).pack(anchor=tk.W, pady=(0, 8))
-
-        grid = tk.Frame(adv_card, bg="#222428")
-        grid.pack(fill=tk.X, pady=4)
+        grid = ctk.CTkFrame(adv_inner, fg_color="transparent")
+        grid.pack(fill=tk.X, pady=2)
+        grid.columnconfigure(0, weight=1)
 
         self.entries = {}
         fields = [
@@ -5537,10 +5665,10 @@ class FarmerGUI(tk.Tk):
             ("Timeout Tunggu Item Terjual (detik):", "delays", "sell_wait_timeout_sec"),
             ("Jeda Pasca Jual NPC (detik):", "delays", "sell_post_delay_sec"),
             ("Sensitivitas Deteksi Kosong (StdDev):", "rules", "empty_slot_threshold"),
-            ("Threshold Match Blacklist Jual (0.5 - 1.0):", "rules", "sell_whitelist_match_threshold"),
-            ("Threshold Match Blacklist Simpan Gudang (0.5 - 1.0):", "rules", "storage_blacklist_match_threshold"),
-            ("Threshold Match Blacklist Tarik Gudang (0.5 - 1.0):", "rules", "storage_withdraw_blacklist_match_threshold"),
-            ("Threshold Match Popup Storage (0.5 - 1.0):", "storage_popup", "match_threshold"),
+            ("Threshold Blacklist Jual (0.5 - 1.0):", "rules", "sell_whitelist_match_threshold"),
+            ("Threshold Blacklist Simpan Gudang (0.5 - 1.0):", "rules", "storage_blacklist_match_threshold"),
+            ("Threshold Blacklist Tarik Gudang (0.5 - 1.0):", "rules", "storage_withdraw_blacklist_match_threshold"),
+            ("Threshold Popup Storage (0.5 - 1.0):", "storage_popup", "match_threshold"),
             ("Interval Cek Auto Hunt (detik):", "delays", "hunt_loop_interval_sec"),
             ("Waktu Jalan ke Merchant (detik 'W'):", "auto_nav", "walk_to_merchant_sec"),
             ("Waktu Jalan ke Gudang (detik 'S'):", "auto_nav", "walk_to_storage_sec"),
@@ -5550,7 +5678,9 @@ class FarmerGUI(tk.Tk):
         ]
 
         for i, (label_text, sec, key) in enumerate(fields):
-            tk.Label(grid, text=label_text, bg="#222428", fg="#e1e2e6", font=("Segoe UI", 9)).grid(row=i, column=0, sticky=tk.W, pady=4, padx=(0, 15))
+            ctk.CTkLabel(
+                grid, text=label_text, text_color="#D1D5DB", font=("Segoe UI", 10), anchor=tk.W
+            ).grid(row=i, column=0, sticky=tk.W, pady=3, padx=(0, 10))
             val = self.config.get(sec, key)
             if val is None and key in ("storage_blacklist_match_threshold", "storage_withdraw_blacklist_match_threshold"):
                 val = self.config.get("rules", "sell_whitelist_match_threshold", 0.50)
@@ -5560,145 +5690,113 @@ class FarmerGUI(tk.Tk):
                 val = 2.0
             if val is None and key == "sell_post_delay_sec":
                 val = 0.35
-            e = tk.Entry(grid, bg="#0d1117", fg="#79c0ff", insertbackground="#58a6ff", width=12, relief="solid", bd=1, font=("Consolas", 9))
+            e = self._make_obsidian_entry(grid, width=96, font_color="#79C0FF")
+            e.configure(height=26)
             e.insert(0, str(val))
-            e.grid(row=i, column=1, sticky=tk.W, pady=4)
+            e.grid(row=i, column=1, sticky=tk.E, pady=3)
             self.entries[(sec, key)] = e
 
-        # Card 3: Low-Spec Mode Checkbox (Issue #14)
-        low_spec_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        low_spec_card.pack(fill=tk.X, pady=(0, 10))
-
-        tk.Label(
-            low_spec_card,
-            text="🐢 MODE HEMAT DAYA (LOW-SPEC PC)",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#d29922"
-        ).pack(anchor=tk.W, pady=(0, 6))
+        # Card 3: Low-Spec Mode Switch (Issue #14)
+        _, low_inner, _ = self._make_obsidian_card(
+            container, "🐢 MODE HEMAT DAYA (LOW-SPEC PC)", title_color="#F59E0B", bottom_pad=8
+        )
 
         self.var_low_spec_mode = tk.BooleanVar(value=bool(self.config.get("auto_nav", "low_spec_mode", False)))
-        low_row = tk.Frame(low_spec_card, bg="#222428")
-        low_row.pack(fill=tk.X, pady=4)
-        self.sw_low_spec = ModernSwitch(low_row, variable=self.var_low_spec_mode, command=self._on_toggle_low_spec_mode)
-        self.sw_low_spec.pack(side=tk.LEFT, padx=(0, 10), anchor=tk.N)
+        low_row = ctk.CTkFrame(low_inner, fg_color="transparent")
+        low_row.pack(fill=tk.X, pady=2)
+        self.sw_low_spec = self._make_obsidian_switch(
+            low_row, variable=self.var_low_spec_mode, text="", command=self._on_toggle_low_spec_mode
+        )
+        self.sw_low_spec.configure(width=44)
+        self.sw_low_spec.pack(side=tk.LEFT, padx=(0, 8), anchor=tk.N)
 
-        lbl_low_text = (
+        lbl_low_c = (
+            "Aktifkan Mode PC Low-Spec (Core i3, RAM 4GB)\n"
+            "Perpanjang jeda rotasi kamera agar tidak drop FPS saat cari Ashuri."
+        )
+        lbl_low_n = (
             "Aktifkan Mode PC Low-Spec (Core i3, RAM 4GB)\n"
             "• Memperpanjang jeda rotasi kamera dan render frame agar tidak blur / drop FPS.\n"
             "• Mengatasi masalah kamera berputar-putar tanpa henti saat mencari NPC Ashuri."
         )
-        tk.Label(
+        lbl_low = ctk.CTkLabel(
             low_row,
-            text=lbl_low_text,
-            bg="#222428",
-            fg="#e1e2e6",
-            font=("Segoe UI", 9),
-            justify=tk.LEFT
-        ).pack(side=tk.LEFT, fill=tk.X)
+            text=lbl_low_c if self.is_compact_mode else lbl_low_n,
+            text_color="#D1D5DB",
+            font=("Segoe UI", 10),
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=310 if self.is_compact_mode else 620
+        )
+        lbl_low.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self._responsive_labels.append((lbl_low, lbl_low_c, lbl_low_n))
 
         # Card 4: Hotkeys Configuration Box
-        hk_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        hk_card.pack(fill=tk.X, pady=(0, 10))
+        _, hk_inner, _ = self._make_obsidian_card(
+            container, "⌨️ PENGATURAN SHORTCUT / GLOBAL HOTKEYS", title_color="#60A5FA", bottom_pad=8
+        )
 
-        tk.Label(
-            hk_card,
-            text="⌨️ PENGATURAN SHORTCUT / GLOBAL HOTKEYS",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 4))
+        ctk.CTkLabel(
+            hk_inner,
+            text="Ganti tombol shortcut jika bentrok atau memakai Remote Desktop:",
+            text_color="#9CA3AF",
+            font=("Segoe UI", 10),
+            anchor=tk.W
+        ).pack(fill=tk.X, pady=(0, 6))
 
-        tk.Label(
-            hk_card,
-            text="Ganti tombol shortcut di bawah ini jika menggunakan Remote Desktop (AnyDesk/TeamViewer/RDP):",
-            bg="#222428",
-            fg="#8b949e",
-            font=("Segoe UI", 8)
-        ).pack(anchor=tk.W, pady=(0, 6))
-
-        hk_grid = tk.Frame(hk_card, bg="#222428")
-        hk_grid.pack(anchor=tk.W)
+        hk_grid = ctk.CTkFrame(hk_inner, fg_color="transparent")
+        hk_grid.pack(fill=tk.X)
+        hk_grid.columnconfigure(0, weight=1)
 
         hk_fields = [
             ("Mulai Makro (Start):", "start", "f11"),
             ("Hentikan Makro (Stop):", "stop", "f12"),
-            ("Shortcut Auto Tarik & Jual Loop:", "auto_loop", "f7"),
-            ("Shortcut Storage -> Tas:", "storage_to_inv", "f9"),
-            ("Shortcut Tas -> NPC Merchant:", "inv_to_merchant", "f10"),
-            ("Shortcut Tutup Popup Storage:", "dismiss_popup", "f8"),
+            ("Auto Tarik & Jual Loop:", "auto_loop", "f7"),
+            ("Storage ➔ Tas:", "storage_to_inv", "f9"),
+            ("Tas ➔ NPC Merchant:", "inv_to_merchant", "f10"),
+            ("Tutup Popup Storage:", "dismiss_popup", "f8"),
         ]
 
         self.hk_entries = {}
         for idx, (label_text, hk_key, def_val) in enumerate(hk_fields):
-            tk.Label(hk_grid, text=label_text, bg="#222428", fg="#e1e2e6", font=("Segoe UI", 9)).grid(row=idx, column=0, sticky=tk.W, pady=4, padx=(0, 15))
+            ctk.CTkLabel(
+                hk_grid, text=label_text, text_color="#D1D5DB", font=("Segoe UI", 10), anchor=tk.W
+            ).grid(row=idx, column=0, sticky=tk.W, pady=3, padx=(0, 10))
             cur_val = self.config.get("hotkeys", hk_key, def_val)
-            e = tk.Entry(hk_grid, bg="#0d1117", fg="#79c0ff", insertbackground="#58a6ff", width=14, relief="solid", bd=1, font=("Consolas", 9, "bold"))
+            e = self._make_obsidian_entry(hk_grid, width=108, font_color="#79C0FF")
+            e.configure(height=26)
             e.insert(0, str(cur_val))
-            e.grid(row=idx, column=1, sticky=tk.W, pady=4)
+            e.grid(row=idx, column=1, sticky=tk.E, pady=3)
             self.hk_entries[hk_key] = e
 
-        ModernButton(
-            container,
-            text="💾 Simpan Pengaturan",
-            font=("Segoe UI", 9, "bold"),
-            bg="#18191c",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=36,
-            width=200,
-            command=self.save_settings
-        ).pack(anchor=tk.W, pady=10)
+        self._make_obsidian_btn(
+            container, "💾 Simpan Pengaturan", command=self.save_settings, variant="success", height=36, width=210
+        ).pack(anchor=tk.W, pady=(2, 10))
 
         # Card 5: Security & Password Change
-        sec_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        sec_card.pack(fill=tk.X, pady=(0, 10))
+        _, sec_inner, _ = self._make_obsidian_card(
+            container, "🔐 KEAMANAN & GANTI PASSWORD AKSES", title_color="#F59E0B", bottom_pad=8
+        )
 
-        tk.Label(
-            sec_card,
-            text="🔐 KEAMANAN & GANTI PASSWORD AKSES",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#d29922"
-        ).pack(anchor=tk.W, pady=(0, 6))
-
-        sec_grid = tk.Frame(sec_card, bg="#222428")
+        sec_grid = ctk.CTkFrame(sec_inner, fg_color="transparent")
         sec_grid.pack(anchor=tk.W)
 
-        tk.Label(sec_grid, text="Password Baru:", bg="#222428", fg="#e1e2e6", font=("Segoe UI", 9)).grid(row=0, column=0, sticky=tk.W, pady=4, padx=(0, 10))
-        self.entry_new_pwd = tk.Entry(sec_grid, bg="#0d1117", fg="#ffffff", show="●", insertbackground="#58a6ff", width=20, relief="solid", bd=1, font=("Segoe UI", 9))
+        ctk.CTkLabel(sec_grid, text="Password Baru:", text_color="#D1D5DB", font=("Segoe UI", 10)).grid(row=0, column=0, sticky=tk.W, pady=4, padx=(0, 10))
+        self.entry_new_pwd = self._make_obsidian_entry(sec_grid, width=180, show="●", font_color="#FFFFFF", mono=False)
         self.entry_new_pwd.grid(row=0, column=1, sticky=tk.W, pady=4)
 
-        tk.Label(sec_grid, text="Konfirmasi Password:", bg="#222428", fg="#e1e2e6", font=("Segoe UI", 9)).grid(row=1, column=0, sticky=tk.W, pady=4, padx=(0, 10))
-        self.entry_confirm_pwd = tk.Entry(sec_grid, bg="#0d1117", fg="#ffffff", show="●", insertbackground="#58a6ff", width=20, relief="solid", bd=1, font=("Segoe UI", 9))
+        ctk.CTkLabel(sec_grid, text="Konfirmasi Password:", text_color="#D1D5DB", font=("Segoe UI", 10)).grid(row=1, column=0, sticky=tk.W, pady=4, padx=(0, 10))
+        self.entry_confirm_pwd = self._make_obsidian_entry(sec_grid, width=180, show="●", font_color="#FFFFFF", mono=False)
         self.entry_confirm_pwd.grid(row=1, column=1, sticky=tk.W, pady=4)
 
-        ModernButton(
-            sec_card,
-            text="🔑 Ubah Password",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#30363d",
-            hover_bg="#3e4451",
-            fg="#58a6ff",
-            corner_radius=6,
-            height=30,
-            width=170,
-            command=self._change_password
+        self._make_obsidian_btn(
+            sec_inner, "🔑 Ubah Password", command=self._change_password, variant="secondary", height=30, width=165
         ).pack(anchor=tk.W, pady=(8, 0))
 
         # Card 6: App Info & Version Card
-        info_card = tk.Frame(container, bg="#222428", highlightthickness=1, highlightbackground="#30363d", bd=0, relief="flat", padx=14, pady=12)
-        info_card.pack(fill=tk.X, pady=(0, 10))
-
-        tk.Label(
-            info_card,
-            text=f"ℹ️ INFORMASI APLIKASI ({APP_VERSION})",
-            font=("Segoe UI", 10, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(anchor=tk.W, pady=(0, 6))
+        _, info_inner, _ = self._make_obsidian_card(
+            container, f"ℹ️ INFORMASI APLIKASI ({APP_VERSION})", title_color="#60A5FA", bottom_pad=4
+        )
 
         start_k = self.config.get("hotkeys", "start", "f11").upper()
         stop_k = self.config.get("hotkeys", "stop", "f12").upper()
@@ -5709,58 +5807,42 @@ class FarmerGUI(tk.Tk):
         info_text = (
             f"TantraFarmer Macro Versi: {APP_VERSION}\n"
             f"Daftar Global Shortcut Aktif:\n"
-            f"  • [{start_k}]        : Jalankan Macro (Sesuai mode yang dipilih di Dashboard)\n"
-            f"  • [{stop_k}]        : Hentikan / Stop Macro\n"
-            f"  • [{s2i_k}]         : Langsung Tarik Item dari Storage ke Tas (Storage -> Inventory)\n"
-            f"  • [{i2n_k}]        : Langsung Jual Item dari Tas ke NPC Merchant (Inventory -> NPC)\n"
-            f"  • [{pop_k}]         : Tutup Popup Modal Storage (Notice, Quiz, Raffle, Lucky Number)"
+            f"  • [{start_k}] : Jalankan Macro (Mode di Dashboard)\n"
+            f"  • [{stop_k}] : Hentikan / Stop Macro\n"
+            f"  • [{s2i_k}]  : Tarik Storage -> Tas\n"
+            f"  • [{i2n_k}] : Jual Tas -> NPC Merchant\n"
+            f"  • [{pop_k}]  : Tutup Popup Modal Storage"
         )
-        self.lbl_info_shortcuts = tk.Label(info_card, text=info_text, bg="#222428", fg="#c9d1d9", font=("Segoe UI", 9), justify=tk.LEFT)
-        self.lbl_info_shortcuts.pack(anchor=tk.W)
+        self.lbl_info_shortcuts = ctk.CTkLabel(
+            info_inner,
+            text=info_text,
+            text_color="#D1D5DB",
+            font=("Consolas", 10),
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=wrap_val
+        )
+        self.lbl_info_shortcuts.pack(fill=tk.X)
 
-        btn_info_row = tk.Frame(info_card, bg="#222428")
-        btn_info_row.pack(anchor=tk.W, pady=(8, 0))
+        btn_info_row = ctk.CTkFrame(info_inner, fg_color="transparent")
+        btn_info_row.pack(fill=tk.X, pady=(8, 0))
 
-        ModernButton(
-            btn_info_row,
-            text=f"🛡️ Tes Tutup Popup [{pop_k}]",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#d29922",
-            hover_bg="#e3b341",
-            fg="#0d1117",
-            corner_radius=6,
-            height=30,
-            command=lambda: self.run_specific_task("dismiss_popup")
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            btn_info_row,
-            text="🔄 Cek Pembaruan",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#238636",
-            hover_bg="#2ea043",
-            corner_radius=6,
-            height=30,
-            command=lambda: self._check_update_in_background(silent=False)
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        ModernButton(
-            btn_info_row,
-            text="💬 Kirim Masukan",
-            font=("Segoe UI", 9, "bold"),
-            bg="#222428",
-            btn_bg="#1f6feb",
-            hover_bg="#388bfd",
-            corner_radius=6,
-            height=30,
-            command=lambda: webbrowser.open("https://github.com/bivacandra/farmer/issues")
+        self._make_obsidian_btn(
+            btn_info_row, f"🛡️ Tes Popup [{pop_k}]", command=lambda: self.run_specific_task("dismiss_popup"),
+            variant="warning", height=30, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            btn_info_row, "🔄 Cek Update", command=lambda: self._check_update_in_background(silent=False),
+            variant="success", height=30, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            btn_info_row, "💬 Masukan", command=lambda: webbrowser.open("https://github.com/bivacandra/farmer/issues"),
+            variant="primary", height=30, font_size=10
         ).pack(side=tk.LEFT)
 
     def _on_speed_slider_change(self, val):
         try:
-            sp = int(val)
+            sp = int(round(float(val)))
         except Exception:
             sp = 5
         self._update_speed_label(sp)
@@ -5780,7 +5862,7 @@ class FarmerGUI(tk.Tk):
             9: "Level 9: 🚀 Ultra Cepat (~0.09s/item)",
             10: "Level 10: ⚡⚡ MAKSIMAL 10X (~0.05s/item) - Kecepatan transfer item tertinggi!"
         }
-        self.speed_status_lbl.config(text=desc_map.get(sp, f"Level {sp}"))
+        self.speed_status_lbl.configure(text=desc_map.get(sp, f"Level {sp}"))
 
     def _on_toggle_low_spec_mode(self):
         val = self.var_low_spec_mode.get()
@@ -5802,7 +5884,7 @@ class FarmerGUI(tk.Tk):
 
             # Simpan Slider Kecepatan Mouse (Issue #13)
             if hasattr(self, "speed_scale"):
-                sp = int(self.speed_scale.get())
+                sp = int(round(float(self.speed_scale.get())))
                 self.config.set("delays", "speed_level", sp)
                 drag_dur = round(max(0.02, 0.35 - (sp - 1) * 0.036), 3)
                 post_dur = round(max(0.02, 0.25 - (sp - 1) * 0.025), 3)
@@ -5846,9 +5928,16 @@ class FarmerGUI(tk.Tk):
         self.show_toast("✓ Password akses aplikasi berhasil diperbarui!", level="success")
 
     def _build_footer(self):
-        footer = tk.Frame(self, bg="#161b22", height=24, padx=12, pady=4)
-        footer.pack(fill=tk.X, side=tk.BOTTOM)
-        tk.Label(footer, text=f"Antigravity Tantra Farmer {APP_VERSION} • Resolution Independent • DirectInput Engine", font=("Segoe UI", 8), bg="#161b22", fg="#8b949e").pack(side=tk.LEFT)
+        self.footer_frame = ctk.CTkFrame(self, fg_color="#0E121A", height=26, corner_radius=0)
+        self.footer_frame.pack(fill=tk.X, side=tk.BOTTOM)
+        self.footer_frame.pack_propagate(False)
+        ctk.CTkFrame(self.footer_frame, fg_color="#1F2937", height=1, corner_radius=0).pack(fill=tk.X, side=tk.TOP)
+        ctk.CTkLabel(
+            self.footer_frame,
+            text=f"Tantra Farmer {APP_VERSION} • Resolution Independent • DirectInput Engine",
+            font=("Segoe UI", 10),
+            text_color="#6B7280"
+        ).pack(side=tk.LEFT, padx=12, pady=2)
 
     def _setup_hotkeys(self, verbose: bool = True):
         if HAS_KEYBOARD and sys.platform == "win32":
@@ -5905,30 +5994,30 @@ class FarmerGUI(tk.Tk):
         loop_hk = self.config.get("hotkeys", "auto_loop", "f7").upper()
 
         if hasattr(self, "status_badge") and not getattr(self, "is_character_dead", False) and not self.bot.is_running:
-            self.status_badge.config(text=f"IDLE ({start_hk} | {stop_hk})")
+            self._set_header_status(f"IDLE ({start_hk} | {stop_hk})", dot_color="#10B981", text_color="#9CA3AF", pill_bg="#131822", border_color="#1F2937")
         if hasattr(self, "btn_start"):
-            self.btn_start.config(text=f"▶ MULAI ({start_hk})")
+            self.btn_start.configure(text=f"▶ MULAI ({start_hk})")
         if hasattr(self, "btn_stop"):
-            self.btn_stop.config(text=f"⏹ STOP ({stop_hk})")
-        if hasattr(self, "btn_quick_loop"):
-            self.btn_quick_loop.config(text=f"🔄 Auto Loop [{loop_hk}]")
-        if hasattr(self, "btn_quick_s2i"):
-            self.btn_quick_s2i.config(text=f"📦 Tarik Storage [{s2i_hk}]")
-        if hasattr(self, "btn_quick_i2n"):
-            self.btn_quick_i2n.config(text=f"💰 Jual NPC [{i2n_hk}]")
-        if hasattr(self, "btn_quick_popup"):
-            self.btn_quick_popup.config(text=f"🛡️ Tutup Popup [{pop_hk}]")
+            self.btn_stop.configure(text=f"⏹ STOP ({stop_hk})")
+        if hasattr(self, "lbl_quick_loop_hk"):
+            self.lbl_quick_loop_hk.configure(text=f"[{loop_hk}]")
+        if hasattr(self, "lbl_quick_s2i_hk"):
+            self.lbl_quick_s2i_hk.configure(text=f"[{s2i_hk}]")
+        if hasattr(self, "lbl_quick_i2n_hk"):
+            self.lbl_quick_i2n_hk.configure(text=f"[{i2n_hk}]")
+        if hasattr(self, "lbl_quick_popup_hk"):
+            self.lbl_quick_popup_hk.configure(text=f"[{pop_hk}]")
         if hasattr(self, "lbl_info_shortcuts"):
             info_text = (
                 f"TantraFarmer Macro Versi: {APP_VERSION}\n"
                 f"Daftar Global Shortcut Aktif:\n"
-                f"  • [{start_hk}]        : Jalankan Macro (Sesuai mode yang dipilih di Dashboard)\n"
-                f"  • [{stop_hk}]        : Hentikan / Stop Macro\n"
-                f"  • [{s2i_hk}]         : Langsung Tarik Item dari Storage ke Tas (Storage -> Inventory)\n"
-                f"  • [{i2n_hk}]        : Langsung Jual Item dari Tas ke NPC Merchant (Inventory -> NPC)\n"
-                f"  • [{pop_hk}]         : Tutup Popup Modal Storage (Notice, Quiz, Raffle, Lucky Number)"
+                f"  • [{start_hk}] : Jalankan Macro (Mode di Dashboard)\n"
+                f"  • [{stop_hk}] : Hentikan / Stop Macro\n"
+                f"  • [{s2i_hk}]  : Tarik Storage -> Tas\n"
+                f"  • [{i2n_hk}] : Jual Tas -> NPC Merchant\n"
+                f"  • [{pop_hk}]  : Tutup Popup Modal Storage"
             )
-            self.lbl_info_shortcuts.config(text=info_text)
+            self.lbl_info_shortcuts.configure(text=info_text)
 
     def append_log(self, text: str):
         def _append():
@@ -6028,33 +6117,38 @@ class FarmerGUI(tk.Tk):
             self.open_window_picker()
 
     def open_window_picker(self):
-        win = tk.Toplevel(self)
+        win = ctk.CTkToplevel(self)
         win.title("Pilih Jendela Game dari Daftar")
-        win.geometry("580x430")
-        win.configure(bg="#222428")
+        win.geometry("580x440")
+        win.configure(fg_color="#131822")
         self._enable_dark_title_bar(win)
 
-        tk.Label(
+        ctk.CTkLabel(
             win,
             text="Jendela game otomatis belum cocok dengan kata kunci ('Kathana' / 'Tantra').\nSilakan pilih jendela game Anda dari daftar aktif di bawah:",
-            font=("Segoe UI", 10),
-            bg="#222428",
-            fg="#e1e2e6",
+            font=("Segoe UI", 11),
+            text_color="#F3F4F6",
+            anchor=tk.W,
             justify=tk.LEFT
-        ).pack(padx=12, pady=(12, 6), anchor=tk.W)
+        ).pack(padx=14, pady=(14, 8), anchor=tk.W)
 
-        frame_list = tk.Frame(win, bg="#161b22")
-        frame_list.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
+        frame_list = ctk.CTkFrame(win, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
+        frame_list.pack(fill=tk.BOTH, expand=True, padx=14, pady=4)
 
-        scroll = tk.Scrollbar(frame_list)
+        inner_lb = tk.Frame(frame_list, bg="#0B0E14")
+        inner_lb.pack(fill=tk.BOTH, expand=True, padx=6, pady=6)
+
+        scroll = ttk.Scrollbar(inner_lb, orient="vertical", style="Vertical.TScrollbar")
         scroll.pack(side=tk.RIGHT, fill=tk.Y)
 
         lb = tk.Listbox(
-            frame_list,
-            bg="#0d1117",
-            fg="#58a6ff",
-            selectbackground="#2a75d3",
-            selectforeground="#ffffff",
+            inner_lb,
+            bg="#0B0E14",
+            fg="#60A5FA",
+            selectbackground="#3B82F6",
+            selectforeground="#FFFFFF",
+            highlightthickness=0,
+            bd=0,
             font=("Consolas", 10),
             yscrollcommand=scroll.set
         )
@@ -6086,20 +6180,10 @@ class FarmerGUI(tk.Tk):
             win.destroy()
             messagebox.showinfo("Sukses Terhubung", f"Jendela game berhasil dihubungkan!\n\nJudul: {chosen_title}\nUkuran Klien: {w}x{h}")
 
-        btn_bar = tk.Frame(win, bg="#222428")
-        btn_bar.pack(fill=tk.X, padx=12, pady=10)
+        btn_bar = ctk.CTkFrame(win, fg_color="transparent")
+        btn_bar.pack(fill=tk.X, padx=14, pady=12)
 
-        tk.Button(
-            btn_bar,
-            text="✔ Hubungkan Jendela Terpilih",
-            font=("Segoe UI", 10, "bold"),
-            bg="#238636",
-            fg="#ffffff",
-            relief="flat",
-            padx=14,
-            pady=6,
-            command=on_select
-        ).pack(side=tk.LEFT)
+        self._make_obsidian_btn(btn_bar, "✔ Hubungkan Jendela Terpilih", command=on_select, variant="success", height=32).pack(side=tk.LEFT)
 
         def refresh_list():
             nonlocal windows
@@ -6108,17 +6192,7 @@ class FarmerGUI(tk.Tk):
             for hwnd, title in windows:
                 lb.insert(tk.END, f"[{hwnd}] {title}")
 
-        tk.Button(
-            btn_bar,
-            text="🔄 Segarkan Daftar",
-            font=("Segoe UI", 9),
-            bg="#30363d",
-            fg="#c9d1d9",
-            relief="flat",
-            padx=10,
-            pady=6,
-            command=refresh_list
-        ).pack(side=tk.RIGHT)
+        self._make_obsidian_btn(btn_bar, "🔄 Segarkan Daftar", command=refresh_list, variant="secondary", height=32, bold=False).pack(side=tk.RIGHT)
 
     def start_macro(self):
         if self.bot.is_running:
@@ -6129,11 +6203,11 @@ class FarmerGUI(tk.Tk):
         self.bot.input.reset_abort()
         mode = self.selected_mode.get()
         self.current_running_task_name = mode
-        self.status_badge.config(text=f"● RUNNING ({mode})", fg="#ffffff", bg="#238636")
+        self._set_header_status(f"RUNNING ({mode})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
         if hasattr(self, "lbl_dash_vitals_status"):
-            self.lbl_dash_vitals_status.config(text="● RUNNING", fg="#7ee787")
-        self.btn_start.config(state=tk.DISABLED)
-        self.btn_stop.config(state=tk.NORMAL)
+            self.lbl_dash_vitals_status.configure(text="● RUNNING", text_color="#10B981", fg_color="#0D2F26")
+        self.btn_start.configure(state="disabled")
+        self.btn_stop.configure(state="normal")
 
         def runner():
             try:
@@ -6209,9 +6283,11 @@ class FarmerGUI(tk.Tk):
         self._apply_skill_gui_to_config(save_to_disk=False)
         self.bot.input.reset_abort()
         self.current_running_task_name = task_name
-        self.status_badge.config(text=f"● RUNNING ({task_name})", fg="#ffffff", bg="#238636")
-        self.btn_start.config(state=tk.DISABLED)
-        self.btn_stop.config(state=tk.NORMAL)
+        self._set_header_status(f"RUNNING ({task_name})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
+        if hasattr(self, "lbl_dash_vitals_status"):
+            self.lbl_dash_vitals_status.configure(text="● RUNNING", text_color="#10B981", fg_color="#0D2F26")
+        self.btn_start.configure(state="disabled")
+        self.btn_stop.configure(state="normal")
 
         def runner():
             try:
@@ -6242,17 +6318,17 @@ class FarmerGUI(tk.Tk):
     def _on_macro_finished(self):
         self.current_running_task_name = ""
         if hasattr(self, "lbl_dash_vitals_status") and not getattr(self, "is_character_dead", False):
-            self.lbl_dash_vitals_status.config(text="○ STANDBY", fg="#8b949e")
+            self.lbl_dash_vitals_status.configure(text="STANDBY", text_color="#9CA3AF", fg_color="#1A2230")
         if getattr(self, "is_character_dead", False):
-            self.btn_start.config(state=tk.NORMAL)
-            self.btn_stop.config(state=tk.NORMAL)
+            self.btn_start.configure(state="normal")
+            self.btn_stop.configure(state="normal")
             return
 
         start_hk = self.config.get("hotkeys", "start", "f11").upper()
         stop_hk = self.config.get("hotkeys", "stop", "f12").upper()
-        self.status_badge.config(text=f"IDLE ({start_hk} | {stop_hk})", fg="#3fb950", bg="#161b22")
-        self.btn_start.config(state=tk.NORMAL)
-        self.btn_stop.config(state=tk.NORMAL)
+        self._set_header_status(f"IDLE ({start_hk} | {stop_hk})", dot_color="#10B981", text_color="#9CA3AF", pill_bg="#131822", border_color="#1F2937")
+        self.btn_start.configure(state="normal")
+        self.btn_stop.configure(state="normal")
         # Re-register global hotkeys to refresh hooks dropped by Windows during active simulation (Issue #12)
         self._setup_hotkeys(verbose=False)
 
@@ -6260,15 +6336,11 @@ class FarmerGUI(tk.Tk):
         self.is_character_dead = True
         def _update():
             self.bot.stop()
-            self.status_badge.config(
-                text="🚨 KARAKTER MATI (Makro Dihentikan)",
-                bg="#da3633",
-                fg="#ffffff"
-            )
+            self._set_header_status("KARAKTER MATI", dot_color="#EF4444", text_color="#FFFFFF", pill_bg="#7F1D1D", border_color="#EF4444")
             if hasattr(self, "lbl_dash_vitals_status"):
-                self.lbl_dash_vitals_status.config(text="🚨 KARAKTER MATI", fg="#f85149")
-            self.btn_start.config(state=tk.NORMAL)
-            self.btn_stop.config(state=tk.NORMAL)
+                self.lbl_dash_vitals_status.configure(text="MATI", text_color="#FFFFFF", fg_color="#7F1D1D")
+            self.btn_start.configure(state="normal")
+            self.btn_stop.configure(state="normal")
             self.append_log("🚨 [PERINGATAN] Makro dihentikan otomatis karena mendeteksi popup respawn (Karakter Telah Mati)!")
             try:
                 import winsound
@@ -6303,19 +6375,15 @@ class FarmerGUI(tk.Tk):
         # Tampilkan badge/tombol update di header jika belum ada
         if hasattr(self, "header_frame") and self.header_frame.winfo_exists():
             if not hasattr(self, "btn_update_pill") or not self.btn_update_pill.winfo_exists():
-                self.btn_update_pill = tk.Button(
+                self.btn_update_pill = self._make_obsidian_btn(
                     self.header_frame,
-                    text=f"⚡ Update {latest} Tersedia!",
-                    font=("Segoe UI", 9, "bold"),
-                    bg="#d29922",
-                    fg="#0d1117",
-                    activebackground="#e3b341",
-                    relief="flat",
-                    padx=8,
-                    pady=2,
-                    command=lambda: self.prompt_update(update_info)
+                    f"⚡ Update {latest}",
+                    command=lambda: self.prompt_update(update_info),
+                    variant="warning",
+                    height=24,
+                    font_size=10
                 )
-                self.btn_update_pill.pack(side=tk.LEFT, padx=(10, 0))
+                self.btn_update_pill.pack(side=tk.LEFT, padx=(8, 0))
 
         self.append_log(f"🔔 Pembaruan tersedia: {latest} (versi saat ini: {APP_VERSION}).")
 
@@ -6350,10 +6418,10 @@ class FarmerGUI(tk.Tk):
             return
 
         # Modal dialog progres unduh
-        dlg = tk.Toplevel(self)
+        dlg = ctk.CTkToplevel(self)
         dlg.title(f"Mengunduh Pembaruan {latest}")
-        dlg.geometry("450x180")
-        dlg.configure(bg="#222428")
+        dlg.geometry("450x185")
+        dlg.configure(fg_color="#131822")
         dlg.resizable(False, False)
         dlg.transient(self)
         dlg.grab_set()
@@ -6361,25 +6429,24 @@ class FarmerGUI(tk.Tk):
 
         sw = dlg.winfo_screenwidth()
         sh = dlg.winfo_screenheight()
-        dlg.geometry(f"450x180+{(sw - 450) // 2}+{(sh - 180) // 2}")
+        dlg.geometry(f"450x185+{(sw - 450) // 2}+{(sh - 185) // 2}")
 
-        tk.Label(
+        ctk.CTkLabel(
             dlg,
             text=f"Mengunduh TantraFarmer {latest}...",
-            font=("Segoe UI", 11, "bold"),
-            bg="#222428",
-            fg="#58a6ff"
-        ).pack(pady=(16, 6))
+            font=("Segoe UI", 13, "bold"),
+            text_color="#60A5FA"
+        ).pack(pady=(16, 8))
 
-        pbar = ttk.Progressbar(dlg, orient="horizontal", length=380, mode="determinate")
+        pbar = ctk.CTkProgressBar(dlg, width=380, height=10, corner_radius=5, fg_color="#1F2937", progress_color="#3B82F6")
         pbar.pack(pady=8)
+        pbar.set(0.0)
 
-        lbl_status = tk.Label(
+        lbl_status = ctk.CTkLabel(
             dlg,
             text="Menghubungkan ke server GitHub...",
-            font=("Segoe UI", 9),
-            bg="#222428",
-            fg="#c9d1d9"
+            font=("Segoe UI", 11),
+            text_color="#D1D5DB"
         )
         lbl_status.pack(pady=4)
 
@@ -6390,8 +6457,8 @@ class FarmerGUI(tk.Tk):
             is_cancelled = True
             dlg.destroy()
 
-        btn_cancel = tk.Button(dlg, text="Batal", bg="#30363d", fg="#e1e2e6", relief="flat", padx=12, pady=4, command=on_cancel)
-        btn_cancel.pack(pady=(6, 0))
+        btn_cancel = self._make_obsidian_btn(dlg, "Batal", command=on_cancel, variant="secondary", height=28, width=90, font_size=10, bold=False)
+        btn_cancel.pack(pady=(8, 0))
 
         def _download_thread():
             try:
@@ -6403,8 +6470,8 @@ class FarmerGUI(tk.Tk):
                     tot_mb = total / (1024 * 1024)
 
                     def update_ui():
-                        pbar["value"] = pct
-                        lbl_status.config(text=f"{dl_mb:.1f} MB / {tot_mb:.1f} MB ({pct}%)")
+                        pbar.set(max(0.0, min(1.0, pct / 100.0)))
+                        lbl_status.configure(text=f"{dl_mb:.1f} MB / {tot_mb:.1f} MB ({pct}%)")
 
                     dlg.after(0, update_ui)
 
@@ -6418,8 +6485,8 @@ class FarmerGUI(tk.Tk):
                     return
 
                 def on_done():
-                    lbl_status.config(text="✓ Unduhan selesai! Menerapkan pembaruan & restart...", fg="#7ee787")
-                    btn_cancel.config(state=tk.DISABLED)
+                    lbl_status.configure(text="✓ Unduhan selesai! Menerapkan pembaruan & restart...", text_color="#10B981")
+                    btn_cancel.configure(state="disabled")
                     dlg.after(600, lambda: apply_update_and_restart(new_file))
 
                 dlg.after(0, on_done)

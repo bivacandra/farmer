@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "v1.5.2"
+APP_VERSION = "v1.5.3"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "ui": {
@@ -68,7 +68,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "blacklist_enabled": True
     },
     "storage_withdraw": {
-        "blacklist_enabled": True
+        "blacklist_enabled": True,
+        "disabled_items": []
     },
     "storage_popup": {
         "click_x": 85,
@@ -113,7 +114,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "sync_with_auto_hunt": True,
         "mode": "smart_combo",
         "combo_check_interval_sec": 0.05,
-        "quickslot_bar": {"x": 300, "y": 700, "w": 410, "h": 86, "cols": 10, "rows": 2},
+        "quickslot_bar": {"x": 300, "y": 700, "w": 410, "h": 86, "cols": 10, "rows": 2, "orientation": "horizontal"},
         "combo_list": [],
         "target_monster": {
             "enabled": True,
@@ -121,9 +122,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "min_red_pixels": 25
         },
         "hunt_keys": {
-            "e": {"enabled": True, "interval": 1.5, "desc": "Target Monster (E)"},
-            "r": {"enabled": True, "interval": 0.8, "desc": "Serang Monster (R)"},
-            "f": {"enabled": True, "interval": 1.0, "desc": "Pick Loot Drop (F)"}
+            "e": {"enabled": False, "interval": 1.5, "desc": "Target Monster (E)"},
+            "r": {"enabled": False, "interval": 0.8, "desc": "Serang Monster (R)"},
+            "f": {"enabled": False, "interval": 1.0, "desc": "Pick Loot Drop (F)"}
         },
         "buffs": {
             "enabled": True,

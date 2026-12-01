@@ -246,11 +246,18 @@ class TemplateMatcher:
         fidelity *= (0.5 + 0.5 * hist_sim)
         return float(fidelity)
 
-    def match_item_in_whitelist(self, slot_crop: Image.Image, whitelist_dir: Optional[Path] = None, threshold: Optional[float] = None) -> Tuple[bool, Optional[str], float]:
+    def match_item_in_whitelist(
+        self,
+        slot_crop: Image.Image,
+        whitelist_dir: Optional[Path] = None,
+        threshold: Optional[float] = None,
+        excluded_names: Optional[set] = None
+    ) -> Tuple[bool, Optional[str], float]:
         """
         Compares slot image against all icons in whitelist_dir (defaults to assets/merchant_blacklist/).
         Uses sliding window matching to tolerate 1-4px calibration shifts and jitter,
         combined with color fidelity weighting to distinguish recolored item variants.
+        Optional excluded_names skips filenames explicitly disabled by the user.
         Returns (is_whitelisted, item_name, confidence).
         """
         target_dir = whitelist_dir if whitelist_dir is not None else self.whitelist_dir
@@ -258,6 +265,8 @@ class TemplateMatcher:
             threshold = float(self.config.get("rules", "sell_whitelist_match_threshold", 0.50))
 
         whitelist_files = list(target_dir.glob("*.png")) + list(target_dir.glob("*.jpg"))
+        if excluded_names:
+            whitelist_files = [p for p in whitelist_files if p.name not in excluded_names]
         if not whitelist_files:
             return False, None, 0.0
 

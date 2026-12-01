@@ -356,10 +356,14 @@ class FarmerBot:
 
         withdraw_cfg = self.config.get("storage_withdraw", {})
         blacklist_enabled = withdraw_cfg.get("blacklist_enabled", True)
-        bl_icons = list(self.config.storage_withdraw_blacklist_dir.glob("*.png")) + list(self.config.storage_withdraw_blacklist_dir.glob("*.jpg"))
+        disabled_items = set(withdraw_cfg.get("disabled_items", []) or [])
+        all_bl_icons = list(self.config.storage_withdraw_blacklist_dir.glob("*.png")) + list(self.config.storage_withdraw_blacklist_dir.glob("*.jpg"))
+        bl_icons = [p for p in all_bl_icons if p.name not in disabled_items]
         th_withdraw = float(self.config.get("rules", "storage_withdraw_blacklist_match_threshold", 0.50))
         if blacklist_enabled and bl_icons:
-            self.log(f"[Blacklist Tarik Gudang] Memuat {len(bl_icons)} item blacklist: {[p.stem for p in bl_icons]} (Threshold: {th_withdraw})")
+            self.log(f"[Blacklist Tarik Gudang] Memuat {len(bl_icons)}/{len(all_bl_icons)} item blacklist aktif: {[p.stem for p in bl_icons]} (Threshold: {th_withdraw})")
+        elif blacklist_enabled and all_bl_icons and not bl_icons:
+            self.log("[Blacklist Tarik Gudang] Semua item blacklist dalam daftar sedang dinonaktifkan -> Semua item ditarik.")
 
         withdrawn_count = 0
 
@@ -381,7 +385,10 @@ class FarmerBot:
                     # Cek BLACKLIST TARIK GUDANG (Item yang TIDAK ditarik dari storage ke tas)
                     if blacklist_enabled and bl_icons:
                         is_blacklisted, bl_name, score = self.matcher.match_item_in_whitelist(
-                            slot_crop, whitelist_dir=self.config.storage_withdraw_blacklist_dir, threshold=th_withdraw
+                            slot_crop,
+                            whitelist_dir=self.config.storage_withdraw_blacklist_dir,
+                            threshold=th_withdraw,
+                            excluded_names=disabled_items
                         )
                         if round(score, 2) >= round(th_withdraw, 2) or score >= (th_withdraw - 1e-4):
                             is_blacklisted = True

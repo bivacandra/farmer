@@ -24,7 +24,7 @@ DEFAULT_SKILL_CONFIG: Dict[str, Any] = {
     "sync_with_auto_hunt": True,
     "mode": "smart_combo",  # "smart_combo" (visual cooldown) or "timer_interval" (legacy)
     "combo_check_interval_sec": 0.05,
-    "quickslot_bar": {"x": 300, "y": 700, "w": 410, "h": 86, "cols": 10, "rows": 2},
+    "quickslot_bar": {"x": 300, "y": 700, "w": 410, "h": 86, "cols": 10, "rows": 2, "orientation": "horizontal"},
     "combo_list": [],
     "target_monster": {
         "enabled": True,
@@ -32,9 +32,9 @@ DEFAULT_SKILL_CONFIG: Dict[str, Any] = {
         "min_red_pixels": 25
     },
     "hunt_keys": {
-        "e": {"enabled": True, "interval": 1.5, "desc": "Target Monster (E)"},
-        "r": {"enabled": True, "interval": 0.8, "desc": "Serang Monster (R)"},
-        "f": {"enabled": True, "interval": 1.0, "desc": "Pick Loot Drop (F)"}
+        "e": {"enabled": False, "interval": 1.5, "desc": "Target Monster (E)"},
+        "r": {"enabled": False, "interval": 0.8, "desc": "Serang Monster (R)"},
+        "f": {"enabled": False, "interval": 1.0, "desc": "Pick Loot Drop (F)"}
     },
     "buffs": {
         "enabled": True,
@@ -70,41 +70,58 @@ DEFAULT_SKILL_CONFIG: Dict[str, Any] = {
 }
 
 
+def trim_slot_border(img: Image.Image, ratio: float = 0.16, min_size: int = 16) -> Image.Image:
+    """
+    Trims outer quickslot border/frame from a captured slot icon so it matches
+    borderless floating buff icons cleanly.
+    """
+    if img is None:
+        return img
+    w, h = img.size
+    if w <= min_size or h <= min_size:
+        return img
+    pad_x = min(max(2, int(round(w * ratio))), (w - min_size) // 2)
+    pad_y = min(max(2, int(round(h * ratio))), (h - min_size) // 2)
+    if (w - 2 * pad_x) >= min_size and (h - 2 * pad_y) >= min_size and pad_x > 0 and pad_y > 0:
+        return img.crop((pad_x, pad_y, w - pad_x, h - pad_y))
+    return img
+
+
 def parse_slot_info(slot_str: str, hotkey_hint: str = "") -> Tuple[int, int]:
     """
-    Parses slot descriptor into (row, col) for 2x10 quickslot bar:
-    - row 0: Baris Atas (Number keys: 1, 2, 3, 4, 5, 6, 7, 8, 9, 0)
-    - row 1: Baris Bawah (Function keys: F1, F2, F3, F4, F5, F6, F7, F8, F9, F10)
-    - col: 0..9
+    Parses slot descriptor into (group_idx, slot_pos):
+    - group_idx 0: Number keys (1, 2, 3, 4, 5, 6, 7, 8, 9, 0) -> Atas (horizontal) / Kanan (vertical)
+    - group_idx 1: Function keys (F1, F2, F3, F4, F5, F6, F7, F8, F9, F10) -> Bawah (horizontal) / Kiri (vertical)
+    - slot_pos: 0..9
     """
     s = str(slot_str).lower().strip()
     h = str(hotkey_hint).lower().strip()
 
-    # Bawah / Function keys (F1 - F10)
-    if "bawah" in s or "f" in s or h.startswith("f"):
-        row = 1
+    # Function keys (F1 - F10): Baris Bawah (Horizontal) / Kolom Kiri (Vertical)
+    if "bawah" in s or "kiri" in s or re.search(r"\bf\d+\b", s) or h.startswith("f"):
+        group_idx = 1
         m = re.search(r"f(\d+)", s) or re.search(r"f(\d+)", h)
         if m:
             num = int(m.group(1))
-            col = max(0, min(9, num - 1))
-            return row, col
+            slot_pos = max(0, min(9, num - 1))
+            return group_idx, slot_pos
         m = re.search(r"(\d+)", s)
         if m:
             num = int(m.group(1))
-            col = max(0, min(9, num - 1))
-            return row, col
+            slot_pos = max(0, min(9, num - 1))
+            return group_idx, slot_pos
         return 1, 0
 
-    # Atas / Number keys (1 - 0)
-    row = 0
+    # Number keys (1 - 0): Baris Atas (Horizontal) / Kolom Kanan (Vertical)
+    group_idx = 0
     m = re.search(r"(\d+)", s)
     if m:
         num = int(m.group(1))
         if num == 0 or num == 10:
-            col = 9
+            slot_pos = 9
         else:
-            col = max(0, min(9, num - 1))
-        return row, col
+            slot_pos = max(0, min(9, num - 1))
+        return group_idx, slot_pos
 
     # Fallback from hotkey hint
     if h in ["1", "2", "3", "4", "5", "6", "7", "8", "9"]:
@@ -198,10 +215,12 @@ class SkillController:
 
     def get_skill_slot_box(self, skill_item: Dict[str, Any]) -> Optional[Dict[str, int]]:
         """
-        Resolves the slot bounding box for a combo skill item.
-        First checks explicit 'slot_box' or 'box'. If not set, derives
-        the box from slot descriptor ('slot_str' / 'slot_index') and 'quickslot_bar' calibration.
-        Row 0 = Baris Atas (1 - 0), Row 1 = Baris Bawah (F1 - F10).
+        Resolves the slot bounding box for a combo/buff skill item.
+        First checks explicit 'slot_box' or 'box'. If not set, derives the box
+        from slot descriptor ('slot_str' / 'slot_index') and 'quickslot_bar' calibration.
+        Supports both orientations:
+        - horizontal (10x2): Row 0 = Top (1 - 0), Row 1 = Bottom (F1 - F10)
+        - vertical   (2x10): Col 0 = Left (F1 - F10), Col 1 = Right (1 - 0), top-to-bottom
         """
         if not skill_item:
             return None
@@ -222,10 +241,14 @@ class SkillController:
         slot_str = str(skill_item.get("slot_str") or skill_item.get("slot_index", "") or "")
         hotkey = str(skill_item.get("hotkey", "")).strip().lower()
 
-        row, col = parse_slot_info(slot_str, hotkey)
+        group_idx, slot_pos = parse_slot_info(slot_str, hotkey)
 
         cols = max(1, int(quickslot_bar.get("cols", 10)))
         rows = max(1, int(quickslot_bar.get("rows", 2)))
+        orientation = str(quickslot_bar.get("orientation", "")).lower().strip()
+        if not orientation:
+            orientation = "vertical" if (cols == 2 and rows == 10) else "horizontal"
+
         bar_x = int(quickslot_bar["x"])
         bar_y = int(quickslot_bar["y"])
         bar_w = int(quickslot_bar["w"])
@@ -233,6 +256,15 @@ class SkillController:
 
         col_w = bar_w / float(cols)
         row_h = bar_h / float(rows)
+
+        if orientation == "vertical":
+            # Vertical bar: 1-0 on right column (col 1), F1-F10 on left column (col 0)
+            col = 1 if group_idx == 0 else 0
+            row = slot_pos
+        else:
+            # Horizontal bar: 1-0 on top row (row 0), F1-F10 on bottom row (row 1)
+            row = group_idx
+            col = slot_pos
 
         col_idx = max(0, min(cols - 1, col))
         row_idx = max(0, min(rows - 1, row))
@@ -258,22 +290,6 @@ class SkillController:
             box = self.get_skill_slot_box(box_or_item)
         else:
             return None
-
-        if not box:
-            return None
-
-        x = int(box.get("x", 0))
-        y = int(box.get("y", 0))
-        w = int(box.get("w", 0))
-        h = int(box.get("h", 0))
-        if w <= 0 or h <= 0:
-            return None
-
-        x2 = min(client_img.width, x + w)
-        y2 = min(client_img.height, y + h)
-        if x2 <= x or y2 <= y:
-            return None
-        return client_img.crop((x, y, x2, y2))
 
         if not box:
             return None
@@ -480,9 +496,41 @@ class SkillController:
 
         threshold = float(buff_item.get("match_threshold", 0.68))
 
-        if self.matcher and hasattr(self.matcher, "match_template_in_image"):
-            res = self.matcher.match_template_in_image(floating_crop, tpl_img, threshold=threshold)
-            return res is not None
+        if not self.matcher or not hasattr(self.matcher, "match_template_in_image"):
+            return False
+
+        # 1. Exact direct template match (skip automatically inside matcher if template > floating_crop)
+        res = self.matcher.match_template_in_image(floating_crop, tpl_img, threshold=threshold)
+        if res is not None:
+            return True
+
+        # 2. Fallback: border-trimmed + slight multi-scale matching
+        # Handles slot-captured icons vs borderless floating icons of slightly different size
+        tw, th = tpl_img.size
+        base_inner = trim_slot_border(tpl_img, 0.16) if (tw >= 28 or th >= 28) else tpl_img
+        iw, ih = base_inner.size
+        fw_crop, fh_crop = floating_crop.size
+
+        for scale in (1.0, 0.90, 0.80, 0.72, 1.10):
+            # Avoid duplicate exact match if base_inner wasn't trimmed
+            if scale == 1.0 and base_inner is tpl_img:
+                continue
+            nw = int(round(iw * scale))
+            nh = int(round(ih * scale))
+            if nw < 12 or nh < 12 or nw > fw_crop or nh > fh_crop:
+                continue
+            cand = base_inner if (nw == iw and nh == ih) else base_inner.resize((nw, nh), Image.Resampling.BILINEAR)
+            res = self.matcher.match_template_in_image(floating_crop, cand, threshold=threshold)
+            if res is not None:
+                cx, cy, _ = res
+                if hasattr(self.matcher, "calc_color_fidelity"):
+                    x1 = max(0, cx - nw // 2)
+                    y1 = max(0, cy - nh // 2)
+                    matched_patch = floating_crop.crop((x1, y1, min(fw_crop, x1 + nw), min(fh_crop, y1 + nh)))
+                    if matched_patch.size[0] >= 8 and matched_patch.size[1] >= 8:
+                        if self.matcher.calc_color_fidelity(matched_patch, cand) < 0.45:
+                            continue
+                return True
 
         return False
 
@@ -827,13 +875,16 @@ class SkillController:
             time.sleep(interval)
 
     def _run_timer_interval_tick(self):
-        """Legacy fixed-interval skill execution."""
+        """Legacy fixed-interval skill execution (excludes e/r/f which are strictly governed by hunt_keys)."""
         keys_cfg = self.get_keys_config()
         now = time.time()
 
         for key_name, info in keys_cfg.items():
             if not self.is_running:
                 break
+            # E, R, F are exclusively managed by Aksi Hunting Dasar (hunt_keys), never Timer Interval fallback
+            if key_name.lower() in ("e", "r", "f"):
+                continue
             if not info.get("enabled", False):
                 continue
 
