@@ -11,6 +11,7 @@ Includes:
 import math
 import os
 import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -1033,6 +1034,7 @@ class FarmerGUI(ctk.CTk):
 
         header_inner = ctk.CTkFrame(self.header_frame, fg_color="transparent", corner_radius=0)
         header_inner.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
+        self.header_inner = header_inner
 
         self.title_lbl = ctk.CTkLabel(
             header_inner,
@@ -5832,7 +5834,7 @@ class FarmerGUI(ctk.CTk):
             variant="warning", height=30, font_size=10
         ).pack(side=tk.LEFT, padx=(0, 6))
         self._make_obsidian_btn(
-            btn_info_row, "🔄 Cek Update", command=lambda: self._check_update_in_background(silent=False),
+            btn_info_row, "🔄 Cek Update", command=lambda: self._check_update_in_background(silent=False, auto_apply=True),
             variant="success", height=30, font_size=10
         ).pack(side=tk.LEFT, padx=(0, 6))
         self._make_obsidian_btn(
@@ -6356,39 +6358,47 @@ class FarmerGUI(ctk.CTk):
     # =========================================================================
     # AUTO-UPDATER & NOTIFIKASI PEMBARUAN
     # =========================================================================
-    def _check_update_in_background(self, silent: bool = True):
+    def _check_update_in_background(self, silent: bool = True, auto_apply: bool = False):
         def _bg():
             try:
-                info = check_for_updates(APP_VERSION)
+                info = check_for_updates(APP_VERSION, timeout=12.0, raise_on_error=not silent)
                 if info:
-                    self.after(0, lambda: self._on_update_found(info, silent=silent))
+                    self.after(0, lambda: self._on_update_found(info, silent=silent, auto_apply=auto_apply))
                 elif not silent:
                     self.after(0, lambda: messagebox.showinfo("Pembaruan", f"Aplikasi Anda sudah versi terbaru ({APP_VERSION})."))
             except Exception as e:
+                self.append_log(f"⚠️ Gagal cek pembaruan: {e}")
                 if not silent:
-                    self.after(0, lambda: messagebox.showerror("Gagal Cek Update", f"Terjadi kesalahan saat memeriksa update: {e}"))
+                    self.after(0, lambda err=str(e): messagebox.showerror("Gagal Cek Update", f"Terjadi kesalahan saat memeriksa pembaruan:\n\n{err}"))
 
         threading.Thread(target=_bg, daemon=True).start()
 
-    def _on_update_found(self, update_info: dict, silent: bool = False):
+    def _on_update_found(self, update_info: dict, silent: bool = False, auto_apply: bool = False):
         latest = update_info.get("latest_version", "")
-        # Tampilkan badge/tombol update di header jika belum ada
-        if hasattr(self, "header_frame") and self.header_frame.winfo_exists():
+        target_hdr = getattr(self, "header_inner", None) or getattr(self, "header_frame", None)
+        if target_hdr is not None and target_hdr.winfo_exists():
             if not hasattr(self, "btn_update_pill") or not self.btn_update_pill.winfo_exists():
                 self.btn_update_pill = self._make_obsidian_btn(
-                    self.header_frame,
+                    target_hdr,
                     f"⚡ Update {latest}",
                     command=lambda: self.prompt_update(update_info),
                     variant="warning",
                     height=24,
                     font_size=10
                 )
-                self.btn_update_pill.pack(side=tk.LEFT, padx=(8, 0))
+                pack_after = getattr(self, "btn_toggle_compact", None)
+                if pack_after is not None and pack_after.winfo_exists():
+                    self.btn_update_pill.pack(side=tk.LEFT, padx=(8, 0), after=pack_after)
+                else:
+                    self.btn_update_pill.pack(side=tk.LEFT, padx=(8, 0))
 
         self.append_log(f"🔔 Pembaruan tersedia: {latest} (versi saat ini: {APP_VERSION}).")
 
-        # Tampilkan pop-up dialog konfirmasi update
-        self.prompt_update(update_info)
+        if auto_apply:
+            self.show_toast(f"⬇️ Memulai unduhan & pembaruan {latest}...", level="info")
+            self.start_download_update(update_info)
+        else:
+            self.prompt_update(update_info)
 
     def prompt_update(self, update_info: dict):
         latest = update_info.get("latest_version", "")
@@ -6475,10 +6485,7 @@ class FarmerGUI(ctk.CTk):
 
                     dlg.after(0, update_ui)
 
-                if getattr(sys, "frozen", False):
-                    target_dir = Path(sys.executable).resolve().parent
-                else:
-                    target_dir = self.config.base_dir
+                target_dir = Path(tempfile.gettempdir()) / "TantraFarmer_update"
                 new_file = download_update(url, target_dir, progress_callback=progress_cb, cancel_flag=lambda: is_cancelled)
 
                 if is_cancelled:

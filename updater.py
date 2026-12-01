@@ -8,13 +8,25 @@ import os
 import sys
 import json
 import re
+import ssl
+import tempfile
 import urllib.request
 import subprocess
 from pathlib import Path
-from typing import Optional, Dict, Any, Callable, Tuple
+from typing import Optional, Dict, Any, Callable, Tuple, List
 
 GITHUB_REPO = "bivacandra/farmer"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+LATEST_RELEASE_WEB = f"https://github.com/{GITHUB_REPO}/releases/latest"
+
+
+def _build_ssl_context() -> ssl.SSLContext:
+    """Builds an SSL context using certifi CA bundle when available (PyInstaller safety)."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
 
 
 def parse_version(ver_str: str) -> Tuple[int, ...]:
@@ -23,69 +35,113 @@ def parse_version(ver_str: str) -> Tuple[int, ...]:
     return tuple(int(p) for p in parts) if parts else (0,)
 
 
-def check_for_updates(current_version: str, timeout: float = 5.0) -> Optional[Dict[str, Any]]:
+def _pick_asset_from_list(assets: List[Dict[str, Any]]) -> Tuple[Optional[str], int, str]:
+    """Picks preferred executable asset: Setup.exe -> TantraFarmer.exe -> any .exe."""
+    checks = [
+        lambda n: "setup" in n and n.endswith(".exe"),
+        lambda n: n == "tantrafarmer.exe",
+        lambda n: n.endswith(".exe"),
+    ]
+    for predicate in checks:
+        for asset in assets:
+            name = str(asset.get("name", ""))
+            if predicate(name.lower()):
+                url = asset.get("browser_download_url")
+                if url:
+                    return url, int(asset.get("size", 0) or 0), name
+    return None, 0, ""
+
+
+def _check_via_web_redirect(
+    current_version: str, timeout: float, ssl_ctx: ssl.SSLContext
+) -> Optional[Dict[str, Any]]:
     """
-    Checks GitHub Releases API for a newer version.
+    Rate-limit-free fallback using GitHub web /releases/latest redirect
+    and /releases/expanded_assets/<tag>.
+    """
+    headers = {
+        "User-Agent": "TantraFarmer-AutoUpdater",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+    req = urllib.request.Request(LATEST_RELEASE_WEB, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
+        final_url = resp.geturl()
+
+    m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not m:
+        raise RuntimeError(f"Tidak dapat membaca tag rilis dari URL: {final_url}")
+    latest_tag = m.group(1).strip()
+
+    if parse_version(latest_tag) <= parse_version(current_version):
+        return None
+
+    assets: List[Dict[str, Any]] = []
+    expanded_url = f"https://github.com/{GITHUB_REPO}/releases/expanded_assets/{latest_tag}"
+    try:
+        req_exp = urllib.request.Request(expanded_url, headers=headers)
+        with urllib.request.urlopen(req_exp, timeout=timeout, context=ssl_ctx) as exp_resp:
+            html = exp_resp.read().decode("utf-8", errors="ignore")
+        links = re.findall(r'href="([^"]*/releases/download/[^"]+\.exe)"', html, re.IGNORECASE)
+        for link in links:
+            full_link = link if link.startswith("http") else f"https://github.com{link}"
+            assets.append({"name": full_link.rsplit("/", 1)[-1], "browser_download_url": full_link, "size": 0})
+    except Exception:
+        pass
+
+    download_url, asset_size, asset_name = _pick_asset_from_list(assets)
+    if not download_url:
+        asset_name = "TantraFarmer-Setup.exe"
+        download_url = f"https://github.com/{GITHUB_REPO}/releases/download/{latest_tag}/{asset_name}"
+
+    return {
+        "current_version": current_version,
+        "latest_version": latest_tag,
+        "release_name": latest_tag,
+        "release_notes": "",
+        "download_url": download_url,
+        "asset_name": asset_name,
+        "asset_size": asset_size,
+        "html_url": final_url,
+    }
+
+
+def check_for_updates(
+    current_version: str,
+    timeout: float = 12.0,
+    raise_on_error: bool = False
+) -> Optional[Dict[str, Any]]:
+    """
+    Checks GitHub Releases for a newer version.
+    Tries GitHub REST API first, then falls back to rate-limit-free web redirect.
     Returns update info dict if a newer version is available, else None.
     """
+    ssl_ctx = _build_ssl_context()
+    headers = {
+        "User-Agent": "TantraFarmer-AutoUpdater",
+        "Accept": "application/vnd.github.v3+json",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+    }
+
+    api_error: Optional[Exception] = None
     try:
-        req = urllib.request.Request(
-            LATEST_RELEASE_API,
-            headers={"User-Agent": "TantraFarmer-AutoUpdater", "Accept": "application/vnd.github.v3+json"}
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        req = urllib.request.Request(LATEST_RELEASE_API, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
             if resp.status != 200:
-                return None
+                raise RuntimeError(f"GitHub API HTTP {resp.status}")
             data = json.loads(resp.read().decode("utf-8"))
 
         latest_tag = data.get("tag_name", "").strip()
         if not latest_tag:
+            raise RuntimeError("tag_name kosong pada respons GitHub API.")
+
+        if parse_version(latest_tag) <= parse_version(current_version):
             return None
 
-        current_tuple = parse_version(current_version)
-        latest_tuple = parse_version(latest_tag)
-
-        if latest_tuple <= current_tuple:
-            return None
-
-        # Prioritize TantraFarmer-Setup.exe (installer) if available,
-        # because the app is packaged as onedir collection (contains _internal/, dlls, etc.)
-        # Running the installer seamlessly updates all files and dependencies.
-        download_url = None
-        asset_size = 0
-        asset_name = ""
-        
-        # 1st priority: TantraFarmer-Setup.exe (Installer that cleanly updates entire onedir suite)
-        for asset in data.get("assets", []):
-            name = asset.get("name", "")
-            if "setup" in name.lower() and name.lower().endswith(".exe"):
-                download_url = asset.get("browser_download_url")
-                asset_size = asset.get("size", 0)
-                asset_name = name
-                break
-
-        # 2nd priority: TantraFarmer.exe directly
+        download_url, asset_size, asset_name = _pick_asset_from_list(data.get("assets", []))
         if not download_url:
-            for asset in data.get("assets", []):
-                name = asset.get("name", "")
-                if name.lower() == "tantrafarmer.exe":
-                    download_url = asset.get("browser_download_url")
-                    asset_size = asset.get("size", 0)
-                    asset_name = name
-                    break
-
-        # 3rd priority: Any other .exe asset
-        if not download_url:
-            for asset in data.get("assets", []):
-                name = asset.get("name", "")
-                if name.lower().endswith(".exe"):
-                    download_url = asset.get("browser_download_url")
-                    asset_size = asset.get("size", 0)
-                    asset_name = name
-                    break
-
-        if not download_url:
-            return None
+            raise RuntimeError(f"Asset installer belum tersedia pada rilis {latest_tag}.")
 
         return {
             "current_version": current_version,
@@ -95,24 +151,37 @@ def check_for_updates(current_version: str, timeout: float = 5.0) -> Optional[Di
             "download_url": download_url,
             "asset_name": asset_name,
             "asset_size": asset_size,
-            "html_url": data.get("html_url", "")
+            "html_url": data.get("html_url", ""),
         }
     except Exception as e:
-        print(f"[Updater] Error checking for updates: {e}")
+        api_error = e
+
+    # Fallback without GitHub API rate limits (handles HTTP 403 rate limit / API timeout)
+    try:
+        return _check_via_web_redirect(current_version, timeout=timeout, ssl_ctx=ssl_ctx)
+    except Exception as web_err:
+        err_msg = f"Gagal memeriksa pembaruan (API: {api_error} | Web: {web_err})"
+        print(f"[Updater] {err_msg}")
+        if raise_on_error:
+            raise RuntimeError(err_msg) from web_err
         return None
 
 
 def download_update(
     download_url: str,
-    target_dir: Path,
+    target_dir: Optional[Path] = None,
     progress_callback: Optional[Callable[[int, int], None]] = None,
     cancel_flag: Optional[Callable[[], bool]] = None
 ) -> Path:
     """
-    Downloads the new update file into target_dir.
+    Downloads the new update file into target_dir (defaults to %TEMP%/TantraFarmer_update).
     Detects if downloading an installer (Setup.exe) or standalone exe.
     Calls progress_callback(downloaded_bytes, total_bytes) periodically.
     """
+    if target_dir is None:
+        target_dir = Path(tempfile.gettempdir()) / "TantraFarmer_update"
+    target_dir.mkdir(parents=True, exist_ok=True)
+
     is_setup = "setup" in download_url.lower()
     target_filename = "TantraFarmer-Setup_update.exe" if is_setup else "TantraFarmer_update.exe"
     target_file = target_dir / target_filename
@@ -123,12 +192,13 @@ def download_update(
         except Exception:
             pass
 
+    ssl_ctx = _build_ssl_context()
     req = urllib.request.Request(
         download_url,
-        headers={"User-Agent": "TantraFarmer-AutoUpdater"}
+        headers={"User-Agent": "TantraFarmer-AutoUpdater", "Cache-Control": "no-cache"}
     )
 
-    with urllib.request.urlopen(req, timeout=30.0) as resp:
+    with urllib.request.urlopen(req, timeout=30.0, context=ssl_ctx) as resp:
         total_size = int(resp.headers.get("content-length", 0))
         downloaded = 0
         chunk_size = 64 * 1024  # 64 KB
