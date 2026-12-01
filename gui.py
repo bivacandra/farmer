@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+import zipfile
 from collections import deque
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, Callable
@@ -895,6 +896,115 @@ class FarmerGUI(ctk.CTk):
 
         return outer, inner
 
+    def _on_global_mousewheel(self, event, delta_override: Optional[int] = None):
+        """Routes mouse-wheel scrolling only to the hovered/mapped container and coalesces repaints."""
+        try:
+            delta = delta_override if delta_override is not None else getattr(event, "delta", 0)
+            if not delta:
+                return
+
+            w = None
+            try:
+                x_root = getattr(event, "x_root", self.winfo_pointerx())
+                y_root = getattr(event, "y_root", self.winfo_pointery())
+                w = self.winfo_containing(x_root, y_root)
+            except Exception:
+                w = getattr(event, "widget", None)
+
+            if w is None:
+                return
+
+            # Let scrollable tk.Text / Listbox widgets handle their own wheel when overflowing
+            cur = w
+            while cur is not None:
+                if isinstance(cur, (tk.Text, tk.Listbox)):
+                    lo, hi = cur.yview()
+                    if lo > 0.0 or hi < 1.0:
+                        steps = -3 if delta > 0 else 3
+                        cur.yview_scroll(steps, "units")
+                        return "break"
+                cur = getattr(cur, "master", None)
+
+            managed = set(getattr(self, "_managed_scrollables", ()))
+            target_scroll = None
+            cur = w
+            while cur is not None:
+                if cur in managed and cur.winfo_ismapped():
+                    target_scroll = cur
+                    break
+                cur = getattr(cur, "master", None)
+
+            if target_scroll is None:
+                return
+
+            canvas = getattr(target_scroll, "_parent_canvas", None)
+            if canvas is None:
+                return
+
+            self._scroll_pending[canvas] = self._scroll_pending.get(canvas, 0) + delta
+            if canvas not in self._scroll_timers:
+                self._scroll_timers[canvas] = self.after(16, lambda c=canvas: self._flush_canvas_scroll(c))
+            return "break"
+        except Exception:
+            return None
+
+    def _flush_canvas_scroll(self, canvas):
+        """Applies accumulated wheel delta at ~60Hz and flushes GDI repaint cleanly."""
+        self._scroll_timers.pop(canvas, None)
+        pending = self._scroll_pending.pop(canvas, 0)
+        if not pending or not canvas.winfo_exists():
+            return
+        try:
+            top_f, bot_f = canvas.yview()
+            if (pending > 0 and top_f <= 0.0) or (pending < 0 and bot_f >= 1.0):
+                return
+            if bot_f - top_f >= 1.0:
+                return
+            steps = int(round(-pending / 12.0))
+            if steps == 0:
+                steps = -1 if pending > 0 else 1
+            canvas.yview_scroll(steps, "units")
+            canvas.update_idletasks()
+        except Exception:
+            pass
+
+    def _stabilize_scrollable_frame(self, scroll):
+        """Eliminates Windows Canvas tearing/ghosting and 14x bind_all scroll lag."""
+        canvas = getattr(scroll, "_parent_canvas", None)
+        if canvas is None:
+            return scroll
+
+        try:
+            canvas.configure(yscrollincrement=4)
+        except Exception:
+            pass
+
+        if not hasattr(self, "_managed_scrollables"):
+            self._managed_scrollables = []
+            self._scroll_pending = {}
+            self._scroll_timers = {}
+        else:
+            self._managed_scrollables = [s for s in self._managed_scrollables if s.winfo_exists()]
+
+        if scroll not in self._managed_scrollables:
+            self._managed_scrollables.append(scroll)
+
+        # Replace any newly added CTkScrollableFrame bind_all wheel hooks with our single coalesced router
+        self.bind_all("<MouseWheel>", self._on_global_mousewheel)
+        self.bind_all("<Button-4>", lambda e: self._on_global_mousewheel(e, delta_override=120))
+        self.bind_all("<Button-5>", lambda e: self._on_global_mousewheel(e, delta_override=-120))
+
+        sb = getattr(scroll, "_scrollbar", None)
+        if sb is not None:
+            def _safe_sb_yview(*args):
+                try:
+                    canvas.yview(*args)
+                    canvas.update_idletasks()
+                except Exception:
+                    pass
+            sb.configure(command=_safe_sb_yview)
+        return scroll
+
     def _make_scroll_page(self, parent_tab):
         """Creates a Dashboard-matching Obsidian Dark scrollable container."""
         scroll = ctk.CTkScrollableFrame(
@@ -906,7 +1016,8 @@ class FarmerGUI(ctk.CTk):
             corner_radius=0
         )
         scroll.pack(fill=tk.BOTH, expand=True)
-        container = ctk.CTkFrame(scroll, fg_color="transparent", corner_radius=0)
+        self._stabilize_scrollable_frame(scroll)
+        container = ctk.CTkFrame(scroll, fg_color="#0B0E14", corner_radius=0)
         container.pack(fill=tk.BOTH, expand=True, padx=10, pady=8)
         return scroll, container
 
@@ -922,7 +1033,7 @@ class FarmerGUI(ctk.CTk):
             border_color="#1F2937"
         )
         card.pack(fill=fill, expand=expand, pady=(0, bottom_pad))
-        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner = ctk.CTkFrame(card, fg_color="#131822", corner_radius=0)
         inner.pack(fill=tk.BOTH, expand=True, padx=padx, pady=pady)
         lbl_title = None
         if title:
@@ -1130,6 +1241,9 @@ class FarmerGUI(ctk.CTk):
 
         if getattr(self, "is_character_dead", False):
             self._set_header_status("KARAKTER MATI", dot_color="#EF4444", text_color="#FFFFFF", pill_bg="#7F1D1D", border_color="#EF4444")
+        elif getattr(self.bot, "is_running", False) and getattr(self.bot, "is_paused", False):
+            mode = getattr(self, "current_running_task_name", "") or self.selected_mode.get()
+            self._set_header_status(f"PAUSED ({mode})", dot_color="#F59E0B", text_color="#F59E0B", pill_bg="#2B210B", border_color="#F59E0B")
         elif getattr(self.bot, "is_running", False):
             mode = getattr(self, "current_running_task_name", "") or self.selected_mode.get()
             self._set_header_status(f"RUNNING ({mode})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
@@ -1400,8 +1514,9 @@ class FarmerGUI(ctk.CTk):
             scrollbar_button_hover_color="#374151"
         )
         self.dash_scroll.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        self._stabilize_scrollable_frame(self.dash_scroll)
 
-        container = ctk.CTkFrame(self.dash_scroll, fg_color="transparent", corner_radius=0)
+        container = ctk.CTkFrame(self.dash_scroll, fg_color="#0B0E14", corner_radius=0)
         container.pack(fill=tk.BOTH, expand=True, padx=8, pady=4)
 
         # ---------------------------------------------------------------------
@@ -1521,6 +1636,7 @@ class FarmerGUI(ctk.CTk):
         act_row.pack(fill=tk.X)
 
         start_k = self.config.get("hotkeys", "start", "f11").upper()
+        pause_k = self.config.get("hotkeys", "pause", "f6").upper()
         stop_k = self.config.get("hotkeys", "stop", "f12").upper()
 
         self.btn_start = ctk.CTkButton(
@@ -1534,7 +1650,21 @@ class FarmerGUI(ctk.CTk):
             height=34,
             command=self.start_macro
         )
-        self.btn_start.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
+        self.btn_start.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
+
+        self.btn_pause = ctk.CTkButton(
+            act_row,
+            text=f"⏸ JEDA ({pause_k})",
+            font=("Segoe UI", 11, "bold"),
+            fg_color="#1E293B",
+            hover_color="#334155",
+            text_color="#CBD5E1",
+            corner_radius=7,
+            height=34,
+            state="disabled",
+            command=self.toggle_pause_macro
+        )
+        self.btn_pause.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
 
         self.btn_stop = ctk.CTkButton(
             act_row,
@@ -1552,9 +1682,24 @@ class FarmerGUI(ctk.CTk):
         self.dash_win_row = ctk.CTkFrame(ctrl_inner, fg_color="transparent")
         self.dash_win_row.pack(fill=tk.X, pady=(6, 0))
 
+        self.btn_quick_setup = ctk.CTkButton(
+            self.dash_win_row,
+            text="✨ Setup Cepat",
+            font=("Segoe UI", 10, "bold"),
+            fg_color="#1D4ED8",
+            hover_color="#2563EB",
+            border_width=1,
+            border_color="#3B82F6",
+            text_color="#FFFFFF",
+            corner_radius=6,
+            height=26,
+            command=self._run_quick_setup
+        )
+        self.btn_quick_setup.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
+
         self.btn_zeroin = ctk.CTkButton(
             self.dash_win_row,
-            text="Reset Posisi",
+            text="Reset (0,0)",
             font=("Segoe UI", 10, "bold"),
             fg_color="#1A2230",
             hover_color="#242F42",
@@ -1565,11 +1710,11 @@ class FarmerGUI(ctk.CTk):
             height=26,
             command=self.zeroin_game_window
         )
-        self.btn_zeroin.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
+        self.btn_zeroin.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
 
         self.btn_snap = ctk.CTkButton(
             self.dash_win_row,
-            text="Tempel ke Game",
+            text="Tempel",
             font=("Segoe UI", 10, "bold"),
             fg_color="#1A2230",
             hover_color="#242F42",
@@ -1580,11 +1725,11 @@ class FarmerGUI(ctk.CTk):
             height=26,
             command=self.snap_macro_beside_game
         )
-        self.btn_snap.pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
+        self.btn_snap.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
 
         self.btn_find_window = ctk.CTkButton(
             self.dash_win_row,
-            text="Deteksi Game",
+            text="Cek Game",
             font=("Segoe UI", 10, "bold"),
             fg_color="#1A2230",
             hover_color="#242F42",
@@ -1596,6 +1741,16 @@ class FarmerGUI(ctk.CTk):
             command=self.check_game_window
         )
         self.btn_find_window.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        self.lbl_dash_session_stats = ctk.CTkLabel(
+            ctrl_inner,
+            text="Sesi: 00:00:00  •  Pindah: 0  •  Jual: 0",
+            font=("Consolas", 9),
+            text_color="#6B7280",
+            anchor=tk.W,
+            height=16
+        )
+        self.lbl_dash_session_stats.pack(fill=tk.X, pady=(5, 0))
 
         # ---------------------------------------------------------------------
         # 3. PILIH MODE OPERASI (2-Column Compact Grid agar Muat 1 Layar)
@@ -2248,11 +2403,13 @@ class FarmerGUI(ctk.CTk):
 
         inv_scroll = ctk.CTkScrollableFrame(t_inv, fg_color="#0E121A", scrollbar_button_color="#1F2937", scrollbar_button_hover_color="#374151")
         inv_scroll.pack(fill=tk.BOTH, expand=True)
+        self._stabilize_scrollable_frame(inv_scroll)
         self.frame_inv_grid = tk.Frame(inv_scroll, bg="#0E121A", padx=6, pady=6)
         self.frame_inv_grid.pack(anchor=tk.CENTER)
 
         store_scroll = ctk.CTkScrollableFrame(t_store, fg_color="#0E121A", scrollbar_button_color="#1F2937", scrollbar_button_hover_color="#374151")
         store_scroll.pack(fill=tk.BOTH, expand=True)
+        self._stabilize_scrollable_frame(store_scroll)
         self.frame_store_grid = tk.Frame(store_scroll, bg="#0E121A", padx=6, pady=6)
         self.frame_store_grid.pack(anchor=tk.CENTER)
 
@@ -2537,6 +2694,7 @@ class FarmerGUI(ctk.CTk):
             scrollbar_button_hover_color="#374151"
         )
         list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self._stabilize_scrollable_frame(list_scroll)
 
         self._popup_images = []
         for p in popups:
@@ -2618,6 +2776,7 @@ class FarmerGUI(ctk.CTk):
             scrollbar_button_hover_color="#374151"
         )
         list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self._stabilize_scrollable_frame(list_scroll)
 
         self._storage_bl_images = []
         for p in icons:
@@ -2817,6 +2976,7 @@ class FarmerGUI(ctk.CTk):
             scrollbar_button_hover_color="#374151"
         )
         list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self._stabilize_scrollable_frame(list_scroll)
 
         self._storage_withdraw_bl_images = []
         self._storage_withdraw_bl_vars = []
@@ -2971,6 +3131,7 @@ class FarmerGUI(ctk.CTk):
             scrollbar_button_hover_color="#374151"
         )
         list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self._stabilize_scrollable_frame(list_scroll)
 
         self._icon_images = []
         for p in icons:
@@ -5716,6 +5877,25 @@ class FarmerGUI(ctk.CTk):
 
             if is_running and hp_pct is not None and tp_pct is not None:
                 self._update_pot_labels_with_values(hp_pct, tp_pct)
+
+            if hasattr(self, "lbl_dash_session_stats") and self.lbl_dash_session_stats.winfo_exists():
+                bot_running = bool(getattr(self.bot, "is_running", False))
+                s_start = float(getattr(self.bot, "session_start_time", 0.0) or 0.0)
+                if bot_running and s_start > 0:
+                    el = max(0, int(time.time() - s_start))
+                    hh, rem = divmod(el, 3600)
+                    mm, ss = divmod(rem, 60)
+                    dur_str = f"{hh:02d}:{mm:02d}:{ss:02d}"
+                    p_cnt = int(getattr(self.bot, "session_items_transferred", 0))
+                    j_cnt = int(getattr(self.bot, "session_items_sold", 0))
+                    stat_txt = f"Sesi: {dur_str}  •  Pindah: {p_cnt}  •  Jual: {j_cnt}  •  Pot: {hp_cnt}/{tp_cnt}"
+                    stat_col = "#F59E0B" if getattr(self.bot, "is_paused", False) else "#93C5FD"
+                else:
+                    p_cnt = int(getattr(self.bot, "session_items_transferred", 0))
+                    j_cnt = int(getattr(self.bot, "session_items_sold", 0))
+                    stat_txt = f"Sesi terakhir  •  Pindah: {p_cnt}  •  Jual: {j_cnt}" if (p_cnt or j_cnt) else "Sesi: 00:00:00  •  Pindah: 0  •  Jual: 0"
+                    stat_col = "#6B7280"
+                self._set_label_if_changed("dash_session_stats", self.lbl_dash_session_stats, stat_txt, stat_col)
         except Exception:
             pass
         self.after(300 if is_running else 600, self._update_pot_status)
@@ -5724,12 +5904,34 @@ class FarmerGUI(ctk.CTk):
     # TAB 9: Settings - Obsidian Dark
     # =========================================================================
     def _build_settings_tab(self):
-        _, container = self._make_scroll_page(self.tab_settings)
         wrap_val = 360 if self.is_compact_mode else 660
 
-        # Card 1: Speed Slider Box (Issue #13)
+        settings_tabs = ctk.CTkTabview(
+            self.tab_settings,
+            fg_color="#0B0E14",
+            segmented_button_fg_color="#131822",
+            segmented_button_selected_color="#1D4ED8",
+            segmented_button_selected_hover_color="#2563EB",
+            segmented_button_unselected_color="#131822",
+            segmented_button_unselected_hover_color="#1F2937",
+            text_color="#F3F4F6",
+            corner_radius=8
+        )
+        settings_tabs.pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
+
+        t_general = settings_tabs.add("⚡ Kecepatan & Shortcut")
+        t_params = settings_tabs.add("⚙️ Parameter Delay")
+        t_profile = settings_tabs.add("💾 Profil & Keamanan")
+
+        _, gen_container = self._make_scroll_page(t_general)
+        _, param_container = self._make_scroll_page(t_params)
+        _, prof_container = self._make_scroll_page(t_profile)
+
+        # -------------------------------------------------------------
+        # SUB-TAB 1: KECEPATAN, LOW-SPEC & GLOBAL SHORTCUTS
+        # -------------------------------------------------------------
         _, speed_inner, _ = self._make_obsidian_card(
-            container, "⚡ KECEPATAN MOUSE & PEMINDAHAN ITEM", title_color="#60A5FA", bottom_pad=8
+            gen_container, "⚡ KECEPATAN MOUSE & PEMINDAHAN ITEM", title_color="#60A5FA", bottom_pad=8
         )
 
         desc_sp_c = "Geser kiri untuk pelan (stabil), atau kanan hingga 10x lebih cepat:"
@@ -5743,10 +5945,10 @@ class FarmerGUI(ctk.CTk):
             justify=tk.LEFT,
             wraplength=wrap_val
         )
-        lbl_sp_desc.pack(fill=tk.X, pady=(0, 8))
+        lbl_sp_desc.pack(fill=tk.X, pady=(0, 6))
         self._responsive_labels.append((lbl_sp_desc, desc_sp_c, desc_sp_n))
 
-        slider_frame = ctk.CTkFrame(speed_inner, fg_color="transparent")
+        slider_frame = ctk.CTkFrame(speed_inner, fg_color="#131822")
         slider_frame.pack(fill=tk.X, pady=2)
 
         ctk.CTkLabel(slider_frame, text="🐢 Pelan", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF").pack(side=tk.LEFT, padx=(0, 8))
@@ -5782,60 +5984,13 @@ class FarmerGUI(ctk.CTk):
         self.speed_status_lbl.pack(fill=tk.X, pady=(6, 0))
         self._update_speed_label(cur_sp)
 
-        # Card 2: Advanced Fields Box
-        _, adv_inner, _ = self._make_obsidian_card(
-            container, "⚙️ PARAMETER DELAY & TIMEOUT", title_color="#9CA3AF", bottom_pad=8
-        )
-
-        grid = ctk.CTkFrame(adv_inner, fg_color="transparent")
-        grid.pack(fill=tk.X, pady=2)
-        grid.columnconfigure(0, weight=1)
-
-        self.entries = {}
-        fields = [
-            ("Jeda Hover Tooltip NPC (detik):", "delays", "hover_delay_sec"),
-            ("Timeout Pop-up Konfirmasi Jual (detik):", "delays", "popup_wait_timeout_sec"),
-            ("Timeout Tunggu Item Terjual (detik):", "delays", "sell_wait_timeout_sec"),
-            ("Jeda Pasca Jual NPC (detik):", "delays", "sell_post_delay_sec"),
-            ("Sensitivitas Deteksi Kosong (StdDev):", "rules", "empty_slot_threshold"),
-            ("Threshold Blacklist Jual (0.5 - 1.0):", "rules", "sell_whitelist_match_threshold"),
-            ("Threshold Blacklist Simpan Gudang (0.5 - 1.0):", "rules", "storage_blacklist_match_threshold"),
-            ("Threshold Blacklist Tarik Gudang (0.5 - 1.0):", "rules", "storage_withdraw_blacklist_match_threshold"),
-            ("Threshold Popup Storage (0.5 - 1.0):", "storage_popup", "match_threshold"),
-            ("Interval Cek Auto Hunt (detik):", "delays", "hunt_loop_interval_sec"),
-            ("Waktu Jalan ke Merchant (detik 'W'):", "auto_nav", "walk_to_merchant_sec"),
-            ("Waktu Jalan ke Gudang (detik 'S'):", "auto_nav", "walk_to_storage_sec"),
-            ("Klik Offset NPC Y (bawah tag kuning):", "auto_nav", "npc_click_y_offset"),
-            ("Klik Popup Storage X (Teks Kiri Atas):", "storage_popup", "click_x"),
-            ("Klik Popup Storage Y (Teks Kiri Atas):", "storage_popup", "click_y"),
-        ]
-
-        for i, (label_text, sec, key) in enumerate(fields):
-            ctk.CTkLabel(
-                grid, text=label_text, text_color="#D1D5DB", font=("Segoe UI", 10), anchor=tk.W
-            ).grid(row=i, column=0, sticky=tk.W, pady=3, padx=(0, 10))
-            val = self.config.get(sec, key)
-            if val is None and key in ("storage_blacklist_match_threshold", "storage_withdraw_blacklist_match_threshold"):
-                val = self.config.get("rules", "sell_whitelist_match_threshold", 0.50)
-            if val is None and key == "match_threshold":
-                val = 0.70
-            if val is None and key == "sell_wait_timeout_sec":
-                val = 2.0
-            if val is None and key == "sell_post_delay_sec":
-                val = 0.35
-            e = self._make_obsidian_entry(grid, width=96, font_color="#79C0FF")
-            e.configure(height=26)
-            e.insert(0, str(val))
-            e.grid(row=i, column=1, sticky=tk.E, pady=3)
-            self.entries[(sec, key)] = e
-
-        # Card 3: Low-Spec Mode Switch (Issue #14)
+        # Low-Spec Mode Switch (Issue #14)
         _, low_inner, _ = self._make_obsidian_card(
-            container, "🐢 MODE HEMAT DAYA (LOW-SPEC PC)", title_color="#F59E0B", bottom_pad=8
+            gen_container, "🐢 MODE HEMAT DAYA (LOW-SPEC PC)", title_color="#F59E0B", bottom_pad=8
         )
 
         self.var_low_spec_mode = tk.BooleanVar(value=bool(self.config.get("auto_nav", "low_spec_mode", False)))
-        low_row = ctk.CTkFrame(low_inner, fg_color="transparent")
+        low_row = ctk.CTkFrame(low_inner, fg_color="#131822")
         low_row.pack(fill=tk.X, pady=2)
         self.sw_low_spec = self._make_obsidian_switch(
             low_row, variable=self.var_low_spec_mode, text="", command=self._on_toggle_low_spec_mode
@@ -5864,9 +6019,9 @@ class FarmerGUI(ctk.CTk):
         lbl_low.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self._responsive_labels.append((lbl_low, lbl_low_c, lbl_low_n))
 
-        # Card 4: Hotkeys Configuration Box
+        # Hotkeys Configuration Box
         _, hk_inner, _ = self._make_obsidian_card(
-            container, "⌨️ PENGATURAN SHORTCUT / GLOBAL HOTKEYS", title_color="#60A5FA", bottom_pad=8
+            gen_container, "⌨️ PENGATURAN SHORTCUT / GLOBAL HOTKEYS", title_color="#60A5FA", bottom_pad=8
         )
 
         ctk.CTkLabel(
@@ -5875,14 +6030,15 @@ class FarmerGUI(ctk.CTk):
             text_color="#9CA3AF",
             font=("Segoe UI", 10),
             anchor=tk.W
-        ).pack(fill=tk.X, pady=(0, 6))
+        ).pack(fill=tk.X, pady=(0, 4))
 
-        hk_grid = ctk.CTkFrame(hk_inner, fg_color="transparent")
+        hk_grid = ctk.CTkFrame(hk_inner, fg_color="#131822")
         hk_grid.pack(fill=tk.X)
         hk_grid.columnconfigure(0, weight=1)
 
         hk_fields = [
             ("Mulai Makro (Start):", "start", "f11"),
+            ("Jeda / Lanjutkan (Pause):", "pause", "f6"),
             ("Hentikan Makro (Stop):", "stop", "f12"),
             ("Auto Tarik & Jual Loop:", "auto_loop", "f7"),
             ("Storage ➔ Tas:", "storage_to_inv", "f9"),
@@ -5894,24 +6050,101 @@ class FarmerGUI(ctk.CTk):
         for idx, (label_text, hk_key, def_val) in enumerate(hk_fields):
             ctk.CTkLabel(
                 hk_grid, text=label_text, text_color="#D1D5DB", font=("Segoe UI", 10), anchor=tk.W
-            ).grid(row=idx, column=0, sticky=tk.W, pady=3, padx=(0, 10))
+            ).grid(row=idx, column=0, sticky=tk.W, pady=2, padx=(0, 10))
             cur_val = self.config.get("hotkeys", hk_key, def_val)
             e = self._make_obsidian_entry(hk_grid, width=108, font_color="#79C0FF")
-            e.configure(height=26)
+            e.configure(height=24)
             e.insert(0, str(cur_val))
-            e.grid(row=idx, column=1, sticky=tk.E, pady=3)
+            e.grid(row=idx, column=1, sticky=tk.E, pady=2)
             self.hk_entries[hk_key] = e
 
         self._make_obsidian_btn(
-            container, "💾 Simpan Pengaturan", command=self.save_settings, variant="success", height=36, width=210
-        ).pack(anchor=tk.W, pady=(2, 10))
+            gen_container, "💾 Simpan Pengaturan", command=self.save_settings, variant="success", height=34, width=210
+        ).pack(anchor=tk.W, pady=(2, 6))
 
-        # Card 5: Security & Password Change
-        _, sec_inner, _ = self._make_obsidian_card(
-            container, "🔐 KEAMANAN & GANTI PASSWORD AKSES", title_color="#F59E0B", bottom_pad=8
+        # -------------------------------------------------------------
+        # SUB-TAB 2: PARAMETER DELAY & THRESHOLD
+        # -------------------------------------------------------------
+        _, adv_inner, _ = self._make_obsidian_card(
+            param_container, "⚙️ PARAMETER DELAY, THRESHOLD & NAVIGASI", title_color="#9CA3AF", bottom_pad=8
         )
 
-        sec_grid = ctk.CTkFrame(sec_inner, fg_color="transparent")
+        grid = ctk.CTkFrame(adv_inner, fg_color="#131822")
+        grid.pack(fill=tk.X, pady=2)
+        grid.columnconfigure(0, weight=1)
+
+        self.entries = {}
+        fields = [
+            ("Jeda Hover Tooltip NPC (detik):", "delays", "hover_delay_sec"),
+            ("Timeout Pop-up Konfirmasi Jual (detik):", "delays", "popup_wait_timeout_sec"),
+            ("Timeout Tunggu Item Terjual (detik):", "delays", "sell_wait_timeout_sec"),
+            ("Jeda Pasca Jual NPC (detik):", "delays", "sell_post_delay_sec"),
+            ("Sensitivitas Deteksi Kosong (StdDev):", "rules", "empty_slot_threshold"),
+            ("Threshold Blacklist Jual (0.5 - 1.0):", "rules", "sell_whitelist_match_threshold"),
+            ("Threshold Blacklist Simpan Gudang (0.5 - 1.0):", "rules", "storage_blacklist_match_threshold"),
+            ("Threshold Blacklist Tarik Gudang (0.5 - 1.0):", "rules", "storage_withdraw_blacklist_match_threshold"),
+            ("Threshold Popup Storage (0.5 - 1.0):", "storage_popup", "match_threshold"),
+            ("Interval Cek Auto Hunt (detik):", "delays", "hunt_loop_interval_sec"),
+            ("Waktu Jalan ke Merchant (detik 'W'):", "auto_nav", "walk_to_merchant_sec"),
+            ("Waktu Jalan ke Gudang (detik 'S'):", "auto_nav", "walk_to_storage_sec"),
+            ("Klik Offset NPC Y (bawah tag kuning):", "auto_nav", "npc_click_y_offset"),
+            ("Klik Popup Storage X (Teks Kiri Atas):", "storage_popup", "click_x"),
+            ("Klik Popup Storage Y (Teks Kiri Atas):", "storage_popup", "click_y"),
+        ]
+
+        for i, (label_text, sec, key) in enumerate(fields):
+            ctk.CTkLabel(
+                grid, text=label_text, text_color="#D1D5DB", font=("Segoe UI", 10), anchor=tk.W
+            ).grid(row=i, column=0, sticky=tk.W, pady=2, padx=(0, 10))
+            val = self.config.get(sec, key)
+            if val is None and key in ("storage_blacklist_match_threshold", "storage_withdraw_blacklist_match_threshold"):
+                val = self.config.get("rules", "sell_whitelist_match_threshold", 0.50)
+            if val is None and key == "match_threshold":
+                val = 0.70
+            if val is None and key == "sell_wait_timeout_sec":
+                val = 2.0
+            if val is None and key == "sell_post_delay_sec":
+                val = 0.35
+            e = self._make_obsidian_entry(grid, width=96, font_color="#79C0FF")
+            e.configure(height=24)
+            e.insert(0, str(val))
+            e.grid(row=i, column=1, sticky=tk.E, pady=2)
+            self.entries[(sec, key)] = e
+
+        self._make_obsidian_btn(
+            param_container, "💾 Simpan Parameter", command=self.save_settings, variant="success", height=34, width=210
+        ).pack(anchor=tk.W, pady=(2, 6))
+
+        # -------------------------------------------------------------
+        # SUB-TAB 3: PROFIL, KEAMANAN & INFO APLIKASI
+        # -------------------------------------------------------------
+        _, bak_inner, _ = self._make_obsidian_card(
+            prof_container, "💾 BACKUP & PULIHKAN PROFIL", title_color="#10B981", bottom_pad=8
+        )
+        ctk.CTkLabel(
+            bak_inner,
+            text="Ekspor atau impor seluruh pengaturan & ikon kalibrasi (config.json + folder assets) dalam 1 file .zip:",
+            text_color="#9CA3AF",
+            font=("Segoe UI", 10),
+            anchor=tk.W,
+            justify=tk.LEFT,
+            wraplength=wrap_val
+        ).pack(fill=tk.X, pady=(0, 8))
+
+        bak_row = ctk.CTkFrame(bak_inner, fg_color="#131822")
+        bak_row.pack(fill=tk.X)
+        self._make_obsidian_btn(
+            bak_row, "📦 Ekspor Profil (.zip)", command=self._export_profile_zip, variant="primary", height=30, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 8))
+        self._make_obsidian_btn(
+            bak_row, "📥 Impor Profil (.zip)", command=self._import_profile_zip, variant="warning", height=30, font_size=10
+        ).pack(side=tk.LEFT)
+
+        _, sec_inner, _ = self._make_obsidian_card(
+            prof_container, "🔐 KEAMANAN & GANTI PASSWORD AKSES", title_color="#F59E0B", bottom_pad=8
+        )
+
+        sec_grid = ctk.CTkFrame(sec_inner, fg_color="#131822")
         sec_grid.pack(anchor=tk.W)
 
         ctk.CTkLabel(sec_grid, text="Password Baru:", text_color="#D1D5DB", font=("Segoe UI", 10)).grid(row=0, column=0, sticky=tk.W, pady=4, padx=(0, 10))
@@ -5926,12 +6159,12 @@ class FarmerGUI(ctk.CTk):
             sec_inner, "🔑 Ubah Password", command=self._change_password, variant="secondary", height=30, width=165
         ).pack(anchor=tk.W, pady=(8, 0))
 
-        # Card 6: App Info & Version Card
         _, info_inner, _ = self._make_obsidian_card(
-            container, f"ℹ️ INFORMASI APLIKASI ({APP_VERSION})", title_color="#60A5FA", bottom_pad=4
+            prof_container, f"ℹ️ INFORMASI APLIKASI ({APP_VERSION})", title_color="#60A5FA", bottom_pad=4
         )
 
         start_k = self.config.get("hotkeys", "start", "f11").upper()
+        pause_k = self.config.get("hotkeys", "pause", "f6").upper()
         stop_k = self.config.get("hotkeys", "stop", "f12").upper()
         s2i_k = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
         i2n_k = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
@@ -5941,6 +6174,7 @@ class FarmerGUI(ctk.CTk):
             f"TantraFarmer Macro Versi: {APP_VERSION}\n"
             f"Daftar Global Shortcut Aktif:\n"
             f"  • [{start_k}] : Jalankan Macro (Mode di Dashboard)\n"
+            f"  • [{pause_k}]  : Jeda / Lanjutkan Macro\n"
             f"  • [{stop_k}] : Hentikan / Stop Macro\n"
             f"  • [{s2i_k}]  : Tarik Storage -> Tas\n"
             f"  • [{i2n_k}] : Jual Tas -> NPC Merchant\n"
@@ -5957,7 +6191,7 @@ class FarmerGUI(ctk.CTk):
         )
         self.lbl_info_shortcuts.pack(fill=tk.X)
 
-        btn_info_row = ctk.CTkFrame(info_inner, fg_color="transparent")
+        btn_info_row = ctk.CTkFrame(info_inner, fg_color="#131822")
         btn_info_row.pack(fill=tk.X, pady=(8, 0))
 
         self._make_obsidian_btn(
@@ -6081,6 +6315,7 @@ class FarmerGUI(ctk.CTk):
                     pass
 
                 start_hk = self.config.get("hotkeys", "start", "f11")
+                pause_hk = self.config.get("hotkeys", "pause", "f6")
                 stop_hk = self.config.get("hotkeys", "stop", "f12")
                 abort_hk = self.config.get("hotkeys", "emergency_abort", None)
                 s2i_hk = self.config.get("hotkeys", "storage_to_inv", "f9")
@@ -6090,6 +6325,8 @@ class FarmerGUI(ctk.CTk):
 
                 if start_hk:
                     keyboard.add_hotkey(start_hk, lambda: self.after(0, self.start_macro))
+                if pause_hk:
+                    keyboard.add_hotkey(pause_hk, lambda: self.after(0, self.toggle_pause_macro))
                 if stop_hk:
                     keyboard.add_hotkey(stop_hk, lambda: self.after(0, self.stop_macro))
                 if abort_hk and abort_hk.lower() not in ["esc", "escape"]:
@@ -6110,8 +6347,8 @@ class FarmerGUI(ctk.CTk):
 
                 if verbose:
                     self.append_log(
-                        f"Global Hotkeys aktif: {start_hk.upper()} (Start), {stop_hk.upper()} (Stop), {loop_hk.upper()} (Auto Loop), "
-                        f"{s2i_hk.upper()} (Storage->Tas), {i2n_hk.upper()} (Tas->NPC), {pop_hk.upper()} (Tutup Popup)."
+                        f"Global Hotkeys aktif: {start_hk.upper()} (Start), {pause_hk.upper()} (Jeda), {stop_hk.upper()} (Stop), "
+                        f"{loop_hk.upper()} (Auto Loop), {s2i_hk.upper()} (Storage->Tas), {i2n_hk.upper()} (Tas->NPC), {pop_hk.upper()} (Tutup Popup)."
                     )
                 self._update_hotkey_labels()
             except Exception as e:
@@ -6120,6 +6357,7 @@ class FarmerGUI(ctk.CTk):
 
     def _update_hotkey_labels(self):
         start_hk = self.config.get("hotkeys", "start", "f11").upper()
+        pause_hk = self.config.get("hotkeys", "pause", "f6").upper()
         stop_hk = self.config.get("hotkeys", "stop", "f12").upper()
         s2i_hk = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
         i2n_hk = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
@@ -6130,6 +6368,8 @@ class FarmerGUI(ctk.CTk):
             self._set_header_status(f"IDLE ({start_hk} | {stop_hk})", dot_color="#10B981", text_color="#9CA3AF", pill_bg="#131822", border_color="#1F2937")
         if hasattr(self, "btn_start"):
             self.btn_start.configure(text=f"▶ MULAI ({start_hk})")
+        if hasattr(self, "btn_pause"):
+            self._update_pause_button_ui()
         if hasattr(self, "btn_stop"):
             self.btn_stop.configure(text=f"⏹ STOP ({stop_hk})")
         if hasattr(self, "lbl_quick_loop_hk"):
@@ -6145,6 +6385,7 @@ class FarmerGUI(ctk.CTk):
                 f"TantraFarmer Macro Versi: {APP_VERSION}\n"
                 f"Daftar Global Shortcut Aktif:\n"
                 f"  • [{start_hk}] : Jalankan Macro (Mode di Dashboard)\n"
+                f"  • [{pause_hk}] : Jeda / Lanjutkan Macro\n"
                 f"  • [{stop_hk}] : Hentikan / Stop Macro\n"
                 f"  • [{s2i_hk}]  : Tarik Storage -> Tas\n"
                 f"  • [{i2n_hk}] : Jual Tas -> NPC Merchant\n"
@@ -6429,20 +6670,253 @@ class FarmerGUI(ctk.CTk):
 
         self._make_obsidian_btn(btn_bar, "🔄 Segarkan Daftar", command=refresh_list, variant="secondary", height=32, bold=False).pack(side=tk.RIGHT)
 
+    def _export_profile_zip(self):
+        default_name = f"TantraFarmer_Profile_{time.strftime('%Y%m%d_%H%M')}.zip"
+        dest = filedialog.asksaveasfilename(
+            title="Ekspor Profil & Kalibrasi (.zip)",
+            defaultextension=".zip",
+            initialfile=default_name,
+            filetypes=[("ZIP Archive", "*.zip")]
+        )
+        if not dest:
+            return
+        try:
+            self.config.save()
+            file_count = 0
+            with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                if self.config.config_path.exists():
+                    zf.write(self.config.config_path, arcname="config.json")
+                    file_count += 1
+                assets_dir = self.config.assets_dir
+                if assets_dir.exists():
+                    for p in assets_dir.rglob("*"):
+                        if p.is_file():
+                            rel = p.relative_to(self.config.base_dir)
+                            zf.write(p, arcname=str(rel).replace("\\", "/"))
+                            file_count += 1
+            self.append_log(f"✓ Profil berhasil diekspor ({file_count} file) ke {Path(dest).name}")
+            self.show_toast(f"✓ Profil diekspor ({file_count} file)", level="success")
+        except Exception as e:
+            messagebox.showerror("Gagal Ekspor Profil", f"Tidak dapat membuat file backup:\n{e}")
+
+    def _import_profile_zip(self):
+        if getattr(self.bot, "is_running", False):
+            messagebox.showwarning("Makro Aktif", "Hentikan makro terlebih dahulu sebelum mengimpor profil.")
+            return
+        src = filedialog.askopenfilename(
+            title="Impor Profil & Kalibrasi (.zip)",
+            filetypes=[("ZIP Archive", "*.zip")]
+        )
+        if not src:
+            return
+        try:
+            with zipfile.ZipFile(src, "r") as zf:
+                names = zf.namelist()
+                if "config.json" not in names:
+                    messagebox.showerror("File Tidak Valid", "Arsip ZIP ini tidak berisi 'config.json' profil TantraFarmer.")
+                    return
+                base_resolved = self.config.base_dir.resolve()
+                safe_entries = []
+                for member in zf.infolist():
+                    if member.is_dir():
+                        continue
+                    rel_norm = member.filename.replace("\\", "/")
+                    if not (rel_norm == "config.json" or rel_norm.startswith("assets/")):
+                        continue
+                    target_path = (base_resolved / rel_norm).resolve()
+                    if base_resolved not in target_path.parents and target_path != base_resolved:
+                        raise ValueError(f"Path tidak aman di dalam arsip: {member.filename}")
+                    safe_entries.append((member, target_path))
+
+                if not messagebox.askyesno(
+                    "Konfirmasi Impor Profil",
+                    f"Impor {len(safe_entries)} file profil & aset kalibrasi dari:\n{Path(src).name}\n\n"
+                    "Pengaturan saat ini akan digantikan oleh isi profil ini. Lanjutkan?"
+                ):
+                    return
+
+                for member, target_path in safe_entries:
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(member, "r") as src_f, open(target_path, "wb") as dst_f:
+                        dst_f.write(src_f.read())
+
+            # Reload in-place so all controllers keep referencing the updated Config data
+            self.config.data = self.config._load()
+            if hasattr(self, "matcher"):
+                self.matcher._cached_templates.clear()
+                self.matcher._cached_cv2.clear()
+                self.matcher._cached_whitelist_entries.clear()
+                self.matcher._cached_dir_files.clear()
+            if hasattr(self, "_sync_pot_ui_from_config"):
+                self._sync_pot_ui_from_config()
+            self._setup_hotkeys(verbose=False)
+            self.append_log(f"✓ Profil berhasil diimpor dari '{Path(src).name}' ({len(safe_entries)} file).")
+            messagebox.showinfo(
+                "Impor Berhasil",
+                f"Profil berhasil dipulihkan ({len(safe_entries)} file).\nDisarankan restart aplikasi bila mengubah banyak ikon tab."
+            )
+        except Exception as e:
+            messagebox.showerror("Gagal Impor Profil", f"Gagal memulihkan profil:\n{e}")
+
+    def _run_quick_setup(self):
+        """1-click setup: find game window -> move game to (0, 0) -> snap macro -> auto-detect HP/TP bars."""
+        if not self.wm.hwnd:
+            self.wm.find_window()
+        if not self.wm.hwnd:
+            self.append_log("⚠️ [Setup Cepat] Jendela game belum ditemukan. Silakan pilih dari daftar.")
+            self.open_window_picker()
+            return
+
+        if sys.platform == "win32":
+            self.wm.zero_in_window()
+            time.sleep(0.15)
+        self.snap_macro_beside_game()
+
+        detected_bars = "Lewat (game belum di layar)"
+        try:
+            self.wm.activate_window()
+            time.sleep(0.2)
+            client_img = self.screen.capture_client(force_refresh=True)
+            hp_box, tp_box = PotController.auto_detect_hud_bars(client_img)
+            if hp_box or tp_box:
+                pot_cfg = self.config.get("auto_pot", dict(DEFAULT_POT_CONFIG))
+                if hp_box:
+                    pot_cfg.setdefault("hp", {})["box"] = hp_box
+                if tp_box:
+                    pot_cfg.setdefault("tp", {})["box"] = tp_box
+                self.config.data["auto_pot"] = pot_cfg
+                self.config.save()
+                if hasattr(self, "_sync_pot_ui_from_config"):
+                    self._sync_pot_ui_from_config()
+                detected_bars = f"OK (HP={'Ya' if hp_box else '-'}, TP={'Ya' if tp_box else '-'})"
+            else:
+                detected_bars = "Belum terdeteksi (cek tab Auto Pot jika perlu)"
+        except Exception as e:
+            detected_bars = f"Error: {e}"
+
+        self.append_log(f"✨ [Setup Cepat] Selesai: '{self.wm.window_title}' diposisikan + HP/TP: {detected_bars}")
+        self.show_toast("✓ Setup Cepat selesai!", level="success")
+
+    def _run_preflight_check(self, mode: str) -> bool:
+        """
+        Checks essential prerequisites for the selected mode before running.
+        If gaps are found, lets user jump straight to the relevant tab or proceed anyway.
+        """
+        missing: List[Tuple[str, str]] = []
+
+        if not self.wm.hwnd:
+            self.wm.find_window()
+        if not self.wm.hwnd and sys.platform == "win32":
+            missing.append(("Jendela game Tantra belum terdeteksi", "dashboard"))
+
+        if mode in ("auto_storage_merchant_loop", "inv_to_storage", "storage_to_inv", "inv_to_merchant", "hunt_auto_deposit"):
+            inv = self.config.get("inventory", {})
+            if inv.get("x2", 0) <= inv.get("x1", 0) or inv.get("y2", 0) <= inv.get("y1", 0):
+                missing.append(("Area Inventory belum valid (Tab Kalibrasi Area)", "area"))
+
+        if mode in ("auto_storage_merchant_loop", "inv_to_storage", "storage_to_inv", "hunt_auto_deposit"):
+            st = self.config.get("storage", {})
+            if st.get("x2", 0) <= st.get("x1", 0) or st.get("y2", 0) <= st.get("y1", 0):
+                missing.append(("Area Storage belum valid (Tab Kalibrasi Area)", "area"))
+
+        if mode in ("auto_skill_standalone", "hunt_auto_deposit"):
+            sk_cfg = self.config.get("auto_skill", {})
+            if mode == "auto_skill_standalone" and not sk_cfg.get("enabled", False):
+                missing.append(("Auto Skill masih nonaktif di Tab Auto Skill", "skill"))
+            elif sk_cfg.get("enabled", False) and sk_cfg.get("mode", "smart_combo") == "smart_combo":
+                has_combo = any(it.get("enabled", True) for it in sk_cfg.get("combo_list", []))
+                has_hunt = any(v.get("enabled", False) for v in sk_cfg.get("hunt_keys", {}).values())
+                if not has_combo and not has_hunt:
+                    missing.append(("Belum ada skill/tombol hunt aktif di Tab Auto Skill", "skill"))
+
+        if mode == "auto_pot_standalone":
+            pot_cfg = self.config.get("auto_pot", {})
+            hp_b = pot_cfg.get("hp", {}).get("box", {})
+            if hp_b.get("w", 0) <= 0 or hp_b.get("h", 0) <= 0:
+                missing.append(("Kotak HP Bar belum dikalibrasi (Tab Auto Pot)", "pot"))
+
+        if not missing:
+            return True
+
+        bullets = "\n".join(f"• {msg}" for msg, _ in missing)
+        first_tab = missing[0][1]
+        if first_tab == "dashboard" and not self.wm.hwnd:
+            proceed = messagebox.askyesno(
+                "Cek Kesiapan (Pre-Flight)",
+                f"Hal berikut belum siap sebelum mulai:\n\n{bullets}\n\n"
+                "Klik YES untuk tetap menjalankan, atau NO untuk membuka daftar jendela game."
+            )
+            if not proceed:
+                self.open_window_picker()
+            return proceed
+
+        proceed = messagebox.askyesno(
+            "Cek Kesiapan (Pre-Flight)",
+            f"Hal berikut perlu dicek sebelum mulai:\n\n{bullets}\n\n"
+            "Klik YES untuk tetap menjalankan, atau NO untuk langsung menuju pengaturan terkait."
+        )
+        if not proceed:
+            self.select_tab(first_tab)
+        return proceed
+
+    def _update_pause_button_ui(self):
+        if not hasattr(self, "btn_pause") or not self.btn_pause.winfo_exists():
+            return
+        pause_k = self.config.get("hotkeys", "pause", "f6").upper()
+        if not getattr(self.bot, "is_running", False):
+            self.btn_pause.configure(
+                text=f"⏸ JEDA ({pause_k})",
+                state="disabled",
+                fg_color="#1E293B",
+                hover_color="#334155",
+                text_color="#64748B"
+            )
+        elif getattr(self.bot, "is_paused", False):
+            self.btn_pause.configure(
+                text=f"▶ LANJUT ({pause_k})",
+                state="normal",
+                fg_color="#F59E0B",
+                hover_color="#D97706",
+                text_color="#111827"
+            )
+        else:
+            self.btn_pause.configure(
+                text=f"⏸ JEDA ({pause_k})",
+                state="normal",
+                fg_color="#3B82F6",
+                hover_color="#2563EB",
+                text_color="#FFFFFF"
+            )
+
+    def toggle_pause_macro(self):
+        if not getattr(self.bot, "is_running", False):
+            return
+        paused = self.bot.toggle_pause()
+        self._update_pause_button_ui()
+        if paused:
+            self.show_toast("⏸ Makro dijeda sementara", level="warning")
+        else:
+            self.show_toast("▶ Makro dilanjutkan", level="success")
+
     def start_macro(self):
         if self.bot.is_running:
             return
 
         self.is_character_dead = False
         self._apply_skill_gui_to_config(save_to_disk=False)
-        self.bot.input.reset_abort()
         mode = self.selected_mode.get()
+        if not self._run_preflight_check(mode):
+            return
+
+        self.bot.input.reset_abort()
+        self.bot.reset_session_stats()
         self.current_running_task_name = mode
         self._set_header_status(f"RUNNING ({mode})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
         if hasattr(self, "lbl_dash_vitals_status"):
             self.lbl_dash_vitals_status.configure(text="● RUNNING", text_color="#10B981", fg_color="#0D2F26")
         self.btn_start.configure(state="disabled")
         self.btn_stop.configure(state="normal")
+        self.after(20, self._update_pause_button_ui)
 
         def runner():
             try:
@@ -6517,12 +6991,14 @@ class FarmerGUI(ctk.CTk):
 
         self._apply_skill_gui_to_config(save_to_disk=False)
         self.bot.input.reset_abort()
+        self.bot.reset_session_stats()
         self.current_running_task_name = task_name
         self._set_header_status(f"RUNNING ({task_name})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
         if hasattr(self, "lbl_dash_vitals_status"):
             self.lbl_dash_vitals_status.configure(text="● RUNNING", text_color="#10B981", fg_color="#0D2F26")
         self.btn_start.configure(state="disabled")
         self.btn_stop.configure(state="normal")
+        self.after(20, self._update_pause_button_ui)
 
         def runner():
             try:
@@ -6557,6 +7033,7 @@ class FarmerGUI(ctk.CTk):
         if getattr(self, "is_character_dead", False):
             self.btn_start.configure(state="normal")
             self.btn_stop.configure(state="normal")
+            self._update_pause_button_ui()
             return
 
         start_hk = self.config.get("hotkeys", "start", "f11").upper()
@@ -6564,6 +7041,7 @@ class FarmerGUI(ctk.CTk):
         self._set_header_status(f"IDLE ({start_hk} | {stop_hk})", dot_color="#10B981", text_color="#9CA3AF", pill_bg="#131822", border_color="#1F2937")
         self.btn_start.configure(state="normal")
         self.btn_stop.configure(state="normal")
+        self._update_pause_button_ui()
         # Re-register global hotkeys to refresh hooks dropped by Windows during active simulation (Issue #12)
         self._setup_hotkeys(verbose=False)
 
@@ -6576,6 +7054,7 @@ class FarmerGUI(ctk.CTk):
                 self.lbl_dash_vitals_status.configure(text="MATI", text_color="#FFFFFF", fg_color="#7F1D1D")
             self.btn_start.configure(state="normal")
             self.btn_stop.configure(state="normal")
+            self._update_pause_button_ui()
             self.append_log("🚨 [PERINGATAN] Makro dihentikan otomatis karena mendeteksi popup respawn (Karakter Telah Mati)!")
             try:
                 import winsound

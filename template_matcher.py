@@ -29,6 +29,21 @@ class TemplateMatcher:
         self._cached_cv2: Dict[str, Tuple[Tuple[int, int], Any]] = {}
         self._cached_whitelist_entries: Dict[Tuple[str, int, int], Tuple[Tuple[int, int], Dict[str, Any]]] = {}
         self._cached_yellow_pts: Dict[str, Tuple[Tuple[int, int], Any]] = {}
+        self._cached_dir_files: Dict[str, Tuple[int, List[Path]]] = {}
+
+    def list_image_files(self, directory: Path) -> List[Path]:
+        """Returns cached sorted list of .png/.jpg files in directory, invalidated by dir mtime."""
+        try:
+            dir_mtime = directory.stat().st_mtime_ns
+            key = str(directory)
+            cached = self._cached_dir_files.get(key)
+            if cached and cached[0] == dir_mtime:
+                return cached[1]
+            files = sorted(list(directory.glob("*.png")) + list(directory.glob("*.jpg")))
+            self._cached_dir_files[key] = (dir_mtime, files)
+            return files
+        except Exception:
+            return list(directory.glob("*.png")) + list(directory.glob("*.jpg"))
 
     def _get_file_sig(self, path: Path) -> Optional[Tuple[int, int]]:
         try:
@@ -89,7 +104,7 @@ class TemplateMatcher:
         inner = slot_crop.crop((margin_x, margin_y, w - margin_x, h - margin_y)).convert("RGB")
 
         if HAS_CV2:
-            arr = np.array(inner)
+            arr = np.asarray(inner)
             std_dev = float(np.std(arr))
             return bool(std_dev < threshold)
         else:
@@ -350,7 +365,7 @@ class TemplateMatcher:
         if threshold is None:
             threshold = float(self.config.get("rules", "sell_whitelist_match_threshold", 0.50))
 
-        whitelist_files = list(target_dir.glob("*.png")) + list(target_dir.glob("*.jpg"))
+        whitelist_files = self.list_image_files(target_dir)
         if excluded_names:
             whitelist_files = [p for p in whitelist_files if p.name not in excluded_names]
         if not whitelist_files:

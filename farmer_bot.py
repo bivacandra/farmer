@@ -27,6 +27,10 @@ class FarmerBot:
         self.pots = PotController(self.input, self.screen, self.wm, self.config, logger=self.log)
 
         self.is_running = False
+        self.is_paused = False
+        self.session_start_time: float = 0.0
+        self.session_items_transferred: int = 0
+        self.session_items_sold: int = 0
         self.log_callback: Optional[Callable[[str], None]] = None
         self.on_death_callback: Optional[Callable[[], None]] = None
 
@@ -36,9 +40,35 @@ class FarmerBot:
         if self.log_callback:
             self.log_callback(formatted)
 
+    def reset_session_stats(self) -> None:
+        self.session_start_time = time.time()
+        self.session_items_transferred = 0
+        self.session_items_sold = 0
+
+    def set_paused(self, paused: bool) -> bool:
+        """Pauses or resumes FarmerBot along with SkillController and PotController."""
+        if not self.is_running:
+            self.is_paused = False
+            return False
+        self.is_paused = bool(paused)
+        self.skills.is_paused = self.is_paused
+        self.pots.is_paused = self.is_paused
+        self.log("⏸️ Makro dijeda sementara (Pause)." if self.is_paused else "▶️ Makro dilanjutkan (Resume).")
+        return self.is_paused
+
+    def toggle_pause(self) -> bool:
+        return self.set_paused(not self.is_paused)
+
+    def _wait_if_paused(self) -> bool:
+        """Blocks while paused; returns False if stopped during pause."""
+        while self.is_paused and self.is_running:
+            time.sleep(0.15)
+        return self.is_running
+
     def stop(self) -> None:
         """Stops the current running macro execution."""
         self.is_running = False
+        self.is_paused = False
         self.input.abort()
         self.skills.stop()
         self.pots.stop()
@@ -147,20 +177,22 @@ class FarmerBot:
                     return c, r
         return None
 
-    def find_empty_storage_slot(self, client_img: Image.Image) -> Optional[Tuple[int, int]]:
+    def find_empty_storage_slot(self, client_img: Image.Image, start_idx: int = 0) -> Optional[Tuple[int, int]]:
         """
-        Scans all 120 storage slots to find the first strictly empty slot.
+        Scans storage slots starting at start_idx to find the first strictly empty slot.
         Returns (col, row) or None if storage is full.
         """
         store = self.config.get("storage")
         cols = store.get("cols", 10)
         rows = store.get("rows", 12)
+        total = cols * rows
+        start = max(0, min(start_idx, total))
 
-        for r in range(rows):
-            for c in range(cols):
-                slot_crop = self.get_storage_slot_crop(client_img, c, r)
-                if self.matcher.is_slot_empty(slot_crop):
-                    return c, r
+        for idx in range(start, total):
+            r, c = divmod(idx, cols)
+            slot_crop = self.get_storage_slot_crop(client_img, c, r)
+            if self.matcher.is_slot_empty(slot_crop):
+                return c, r
         return None
 
     def scan_inventory_status(self, client_img: Image.Image) -> List[Dict]:
@@ -274,11 +306,12 @@ class FarmerBot:
         blacklist_icons = list(self.config.storage_blacklist_dir.glob("*.png")) + list(self.config.storage_blacklist_dir.glob("*.jpg"))
 
         transferred_count = 0
+        next_storage_idx = 0
 
         try:
             for r in range(rows):
                 for c in range(cols):
-                    if not self.is_running:
+                    if not self._wait_if_paused():
                         self.log("Proses dihentikan.")
                         return
 
@@ -313,18 +346,23 @@ class FarmerBot:
 
                     # 3. Item bukan Blacklist: Pindahkan langsung ke slot kosong di gudang
                     fresh_screen = self.screen.capture_client()
-                    empty_storage = self.find_empty_storage_slot(fresh_screen)
+                    empty_storage = self.find_empty_storage_slot(fresh_screen, start_idx=next_storage_idx)
+                    if not empty_storage and next_storage_idx > 0:
+                        empty_storage = self.find_empty_storage_slot(fresh_screen, start_idx=0)
                     if not empty_storage:
                         self.log("Gudang (Storage 120 slot) PENUH! Tidak ada slot kosong tersisa.")
                         return
 
                     target_store_c, target_store_r = empty_storage
                     dest_cx, dest_cy = self.get_storage_slot_coords(target_store_c, target_store_r)
-                    dest_idx = (target_store_r * self.config.get("storage", "cols", 10)) + target_store_c + 1
+                    store_cols = self.config.get("storage", "cols", 10)
+                    dest_idx = (target_store_r * store_cols) + target_store_c + 1
+                    next_storage_idx = dest_idx
 
                     self.log(f"Memindahkan Slot #{slot_idx} ke Storage Kosong #{dest_idx} [{target_store_r+1},{target_store_c+1}]...")
                     self.input.drag_and_drop(slot_cx, slot_cy, dest_cx, dest_cy)
                     transferred_count += 1
+                    self.session_items_transferred += 1
                     time.sleep(self.config.get("delays", "post_action_delay_sec", 0.25))
 
             self.log(f"Selesai! Berhasil memindahkan {transferred_count} item ke Storage.")
@@ -370,7 +408,7 @@ class FarmerBot:
         try:
             for r in range(rows):
                 for c in range(cols):
-                    if not self.is_running:
+                    if not self._wait_if_paused():
                         self.log("Proses dihentikan.")
                         return withdrawn_count
 
@@ -453,7 +491,7 @@ class FarmerBot:
         try:
             for r in range(rows):
                 for c in range(cols):
-                    if not self.is_running:
+                    if not self._wait_if_paused():
                         self.log("Proses dihentikan.")
                         return sold_count
 
@@ -510,6 +548,7 @@ class FarmerBot:
                             break
 
                     sold_count += 1
+                    self.session_items_sold += 1
                     if slot_cleared:
                         elapsed = time.time() - start_wait
                         self.log(f"Slot #{slot_idx} terkonfirmasi terjual dalam {elapsed:.2f}s (slot telah kosong).")
@@ -564,6 +603,9 @@ class FarmerBot:
 
         try:
             while self.is_running:
+                if not self._wait_if_paused():
+                    return
+
                 # Pastikan game Tantra berada di foreground sebelum capture agar tidak tertutup GUI atau window lain
                 if not self.wm.is_foreground():
                     self.wm.activate_window()
@@ -591,7 +633,11 @@ class FarmerBot:
                         # Ambil tangkapan layar baru setelah popup ditutup
                         client_img = self.screen.capture_client()
 
-                blacklist_icons = list(self.config.storage_blacklist_dir.glob("*.png")) + list(self.config.storage_blacklist_dir.glob("*.jpg"))
+                blacklist_icons = (
+                    self.matcher.list_image_files(self.config.storage_blacklist_dir)
+                    if hasattr(self.matcher, "list_image_files")
+                    else list(self.config.storage_blacklist_dir.glob("*.png")) + list(self.config.storage_blacklist_dir.glob("*.jpg"))
+                )
 
                 items_to_transfer = []
 
@@ -638,12 +684,16 @@ class FarmerBot:
                     self.wm.activate_window()
                     time.sleep(0.05)
 
+                    next_storage_idx = 0
+                    store_cols = self.config.get("storage", "cols", 10)
                     for c, r, slot_idx, bl_name, sc, th_hunt in items_to_transfer:
-                        if not self.is_running:
+                        if not self._wait_if_paused():
                             return
 
                         fresh_screen = self.screen.capture_client()
-                        empty_storage = self.find_empty_storage_slot(fresh_screen)
+                        empty_storage = self.find_empty_storage_slot(fresh_screen, start_idx=next_storage_idx)
+                        if not empty_storage and next_storage_idx > 0:
+                            empty_storage = self.find_empty_storage_slot(fresh_screen, start_idx=0)
                         if not empty_storage:
                             self.log("[Auto Hunt] Peringatan: Gudang (Storage 120 slot) PENUH!")
                             time.sleep(3.0)
@@ -652,18 +702,20 @@ class FarmerBot:
                         target_store_c, target_store_r = empty_storage
                         dest_cx, dest_cy = self.get_storage_slot_coords(target_store_c, target_store_r)
                         slot_cx, slot_cy = self.get_inventory_slot_coords(c, r)
-                        dest_idx = (target_store_r * self.config.get("storage", "cols", 10)) + target_store_c + 1
+                        dest_idx = (target_store_r * store_cols) + target_store_c + 1
+                        next_storage_idx = dest_idx
 
                         match_info = f" (Match '{bl_name}'={sc:.2f} < Min:{th_hunt:.2f})" if bl_name else ""
                         self.log(f"[Auto Hunt] Pindah Slot #{slot_idx}{match_info} -> Storage Kosong #{dest_idx} [{target_store_r+1},{target_store_c+1}]...")
                         self.input.drag_and_drop(slot_cx, slot_cy, dest_cx, dest_cy)
+                        self.session_items_transferred += 1
                         time.sleep(self.config.get("delays", "post_action_delay_sec", 0.15))
 
                 # 3. Jeda interval sebelum pemindaian berikutnya
                 sleep_start = time.time()
                 last_passive_guard_check = time.time()
                 while time.time() - sleep_start < interval:
-                    if not self.is_running:
+                    if not self._wait_if_paused():
                         return
                     time.sleep(0.1)
 

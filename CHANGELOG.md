@@ -5,6 +5,31 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.5.7] - 2026-12-01
+
+### 🛠️ Fixed & UI Smoothness
+- **Eliminasi GDI Scroll Tearing/Shutter (`CTkScrollableFrame`)**:
+  - Mengganti banyak listener `<MouseWheel>` bawaan `CTkScrollableFrame` dengan 1 router scroll global terpadu yang melakukan *coalescing* `16ms` (~60Hz), penjagaan batas canvas, serta sinkronisasi repaint (`canvas.update_idletasks()`) pada wheel dan drag scrollbar sehingga tampilan tidak lagi terduplikasi/tersedat saat di-scroll di Windows.
+  - Mengganti frame kontainer card dari `"transparent"` ke warna latar solid (`#0B0E14` / `#131822`) untuk mencegah artefak redraw bertumpuk.
+- **Tata Ulang Tab Pengaturan (3 Sub-Tab Ringkas)**:
+  - Memecah tab Pengaturan yang sebelumnya memanjang menjadi 3 sub-tab (`⚡ Kecepatan & Shortcut`, `⚙️ Parameter Delay`, dan `💾 Profil & Keamanan`) agar muat rapi tanpa scroll panjang.
+
+### ⚡ Performance
+- **Optimasi Background Worker (`SkillController`, `FarmerBot`, `TemplateMatcher`)**:
+  - Caching hasil resize dan nilai brightness referensi pada `_calc_skill_active_metrics` disertai jalur kalkulasi `numpy` vectorized.
+  - Caching kandidat multi-skala ikon Auto Buff (`_get_buff_scale_candidates`) dan konversi `floating_area` 1x per tick.
+  - Mengganti scan piksel `getpixel()` di `has_target_monster` dengan `numpy` vectorized / `img.load()`, serta memakai `capture_roi()` saat target monster dicek tanpa perlu frame penuh.
+  - Menambahkan `TemplateMatcher.list_image_files()` berbasis `st_mtime_ns`, `np.asarray` di `is_slot_empty`, dan scan berurutan `start_idx` pada `find_empty_storage_slot` untuk batch transfer Auto Hunt/Storage.
+
+### 🟢 Added (Kemudahan Pengguna)
+- **Tombol & Hotkey Jeda (`Pause / Resume`)**: Menambahkan tombol `⏸ JEDA` / `▶ LANJUT` di Dashboard dan hotkey global `pause` (default `F6`, dapat diubah di Pengaturan) yang menjeda sementara eksekusi bot, Auto Skill, dan Auto Pot tanpa mereset sesi.
+- **Pre-Flight Check Sebelum Mulai**: Memeriksa koneksi jendela game, area kalibrasi mode terkait, serta kesiapan Auto Skill/Auto Pot sebelum dijalankan—menawarkan navigasi langsung ke tab terkait bila masih ada yang kurang.
+- **✨ Setup Cepat 1-Klik**: Deteksi jendela game → posisikan ke `(0, 0)` → tempel jendela makro di samping game → jalankan auto-detect bar HP & TP sekaligus.
+- **Statistik Sesi Live di Dashboard**: Menampilkan durasi berjalan (`HH:MM:SS`), jumlah item dipindah, item terjual, dan pot terpakai langsung di panel Kontrol Eksekusi.
+- **Backup & Pulihkan Profil (`.zip`)**: Fitur Ekspor & Impor `config.json` beserta folder `assets/` ke 1 arsip `.zip` di sub-tab `💾 Profil & Keamanan` (lengkap dengan proteksi path ZipSlip).
+
+---
+
 ## [v1.5.6] - 2026-12-01
 
 ### ⚡ Performance & Stability

@@ -18,6 +18,14 @@ from pathlib import Path
 from typing import Dict, Any, Callable, List, Optional, Tuple
 from PIL import Image, ImageChops, ImageStat
 
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
+
+_SKILL_METRIC_TEMPLATE_CACHE: Dict[Tuple[int, int, int], Dict[str, Any]] = {}
+
 
 DEFAULT_SKILL_CONFIG: Dict[str, Any] = {
     "enabled": False,
@@ -150,6 +158,7 @@ class SkillController:
         self.log_fn = logger or print
 
         self.is_running = False
+        self.is_paused = False
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
 
@@ -166,6 +175,7 @@ class SkillController:
         self.combo_step_index: int = 0
         self.current_combo_index: int = -1
         self._template_cache: Dict[str, Image.Image] = {}
+        self._buff_cand_cache: Dict[Tuple[str, int, int], List[Tuple[int, int, Image.Image, Any]]] = {}
 
         # Runtime trackers for Basic Hunt Actions (E, R, F)
         self.last_hunt_press_times: Dict[str, float] = {}
@@ -388,23 +398,39 @@ class SkillController:
         if lw < 4 or lh < 4 or tw < 4 or th < 4:
             return False, 0.0, 0.0
 
-        # Resize template to live crop size for 1:1 comparison
-        t_resized = template_img.resize((lw, lh), Image.Resampling.BILINEAR)
-
-        # 1. Structural difference
-        diff = ImageChops.difference(live_crop.convert("RGB"), t_resized.convert("RGB"))
-        stat_diff = ImageStat.Stat(diff)
-        mae = sum(stat_diff.mean[:3]) / 3.0
-        similarity = max(0.0, 1.0 - (mae / 255.0))
-
-        # 2. Brightness comparison (focus on center 80% to avoid slot border frames)
         pad_w = max(1, int(lw * 0.1))
         pad_h = max(1, int(lh * 0.1))
-        c_live = live_crop.crop((pad_w, pad_h, max(pad_w + 1, lw - pad_w), max(pad_h + 1, lh - pad_h)))
-        c_tpl = t_resized.crop((pad_w, pad_h, max(pad_w + 1, lw - pad_w), max(pad_h + 1, lh - pad_h)))
+        cx2 = max(pad_w + 1, lw - pad_w)
+        cy2 = max(pad_h + 1, lh - pad_h)
 
-        b_live = sum(ImageStat.Stat(c_live).mean[:3]) / 3.0
-        b_tpl = sum(ImageStat.Stat(c_tpl).mean[:3]) / 3.0
+        cache_key = (id(template_img), lw, lh)
+        cached = _SKILL_METRIC_TEMPLATE_CACHE.get(cache_key)
+        if cached is None or cached.get("tpl_ref") is not template_img:
+            if len(_SKILL_METRIC_TEMPLATE_CACHE) >= 128:
+                _SKILL_METRIC_TEMPLATE_CACHE.clear()
+            t_rgb = (template_img if template_img.size == (lw, lh) else template_img.resize((lw, lh), Image.Resampling.BILINEAR)).convert("RGB")
+            c_tpl = t_rgb.crop((pad_w, pad_h, cx2, cy2))
+            b_tpl = sum(ImageStat.Stat(c_tpl).mean[:3]) / 3.0
+            t_arr = np.asarray(t_rgb, dtype=np.int16) if HAS_NUMPY else None
+            cached = {"tpl_ref": template_img, "t_rgb": t_rgb, "b_tpl": b_tpl, "t_arr": t_arr}
+            _SKILL_METRIC_TEMPLATE_CACHE[cache_key] = cached
+
+        b_tpl = cached["b_tpl"]
+        live_rgb = live_crop if live_crop.mode == "RGB" else live_crop.convert("RGB")
+
+        if HAS_NUMPY and cached["t_arr"] is not None:
+            live_arr = np.asarray(live_rgb, dtype=np.int16)
+            mae = float(np.abs(live_arr - cached["t_arr"]).mean())
+            similarity = max(0.0, 1.0 - (mae / 255.0))
+            b_live = float(live_arr[pad_h:cy2, pad_w:cx2].mean())
+        else:
+            diff = ImageChops.difference(live_rgb, cached["t_rgb"])
+            stat_diff = ImageStat.Stat(diff)
+            mae = sum(stat_diff.mean[:3]) / 3.0
+            similarity = max(0.0, 1.0 - (mae / 255.0))
+            c_live = live_rgb.crop((pad_w, pad_h, cx2, cy2))
+            b_live = sum(ImageStat.Stat(c_live).mean[:3]) / 3.0
+
         brightness_ratio = (b_live / b_tpl) if b_tpl > 0 else 1.0
 
         # Active condition: High similarity AND brightness ratio >= threshold
@@ -441,6 +467,7 @@ class SkillController:
             if self.is_running:
                 return
             self.is_running = True
+            self.is_paused = False
             self.input.reset_abort()
             for k in self.last_press_times:
                 self.last_press_times[k] = 0.0
@@ -461,10 +488,90 @@ class SkillController:
     def stop(self):
         with self._lock:
             self.is_running = False
+            self.is_paused = False
             self.current_combo_index = -1
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=1.0)
         self.log("⚡ [Auto Skill] Berhenti.")
+
+    def _get_buff_scale_candidates(self, tpl_path: str, tpl_img: Image.Image) -> List[Tuple[int, int, Image.Image, Any]]:
+        """Caches pre-trimmed & scaled buff candidates (plus OpenCV BGR arrays when available)."""
+        tw, th = tpl_img.size
+        cache_key = (tpl_path, tw, th)
+        cached = self._buff_cand_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        base_inner = trim_slot_border(tpl_img, 0.16) if (tw >= 28 or th >= 28) else tpl_img
+        iw, ih = base_inner.size
+        has_fast_cv2 = bool(
+            self.matcher and hasattr(self.matcher, "_pil_to_cv2") and hasattr(self.matcher, "_match_cv2_arrays")
+        )
+
+        cands: List[Tuple[int, int, Image.Image, Any]] = []
+        for scale in (1.0, 0.90, 0.80, 0.72, 1.10):
+            if scale == 1.0 and base_inner is tpl_img:
+                continue
+            nw = int(round(iw * scale))
+            nh = int(round(ih * scale))
+            if nw < 12 or nh < 12:
+                continue
+            cand = base_inner if (nw == iw and nh == ih) else base_inner.resize((nw, nh), Image.Resampling.BILINEAR)
+            cand_cv = self.matcher._pil_to_cv2(cand) if has_fast_cv2 else None
+            cands.append((nw, nh, cand, cand_cv))
+
+        self._buff_cand_cache[cache_key] = cands
+        return cands
+
+    def _is_buff_in_crop(self, floating_crop: Image.Image, floating_cv: Any, buff_item: Dict[str, Any]) -> bool:
+        """Fast buff matching using pre-cropped/pre-converted floating area."""
+        tpl_path = buff_item.get("template_path") or buff_item.get("icon_filename", "")
+        if not tpl_path:
+            return False
+
+        tpl_img = self.load_skill_template(tpl_path)
+        if tpl_img is None or not self.matcher or not hasattr(self.matcher, "match_template_in_image"):
+            return False
+
+        threshold = float(buff_item.get("match_threshold", 0.68))
+        fw_crop, fh_crop = floating_crop.size
+        has_cv2_fast = (floating_cv is not None and hasattr(self.matcher, "_match_cv2_arrays"))
+
+        # 1. Exact direct template match
+        if has_cv2_fast:
+            tw, th = tpl_img.size
+            exact_key = (f"__exact__:{tpl_path}", tw, th)
+            exact_entry = self._buff_cand_cache.get(exact_key)
+            if exact_entry is None:
+                exact_cv = self.matcher._pil_to_cv2(tpl_img)
+                exact_entry = [(tw, th, tpl_img, exact_cv)]
+                self._buff_cand_cache[exact_key] = exact_entry
+            res = self.matcher._match_cv2_arrays(floating_cv, exact_entry[0][3], threshold)
+        else:
+            res = self.matcher.match_template_in_image(floating_crop, tpl_img, threshold=threshold)
+        if res is not None:
+            return True
+
+        # 2. Fallback: border-trimmed + multi-scale cached candidates
+        for nw, nh, cand, cand_cv in self._get_buff_scale_candidates(tpl_path, tpl_img):
+            if nw > fw_crop or nh > fh_crop:
+                continue
+            if has_cv2_fast and cand_cv is not None:
+                res = self.matcher._match_cv2_arrays(floating_cv, cand_cv, threshold)
+            else:
+                res = self.matcher.match_template_in_image(floating_crop, cand, threshold=threshold)
+            if res is not None:
+                cx, cy, _ = res
+                if hasattr(self.matcher, "calc_color_fidelity"):
+                    x1 = max(0, cx - nw // 2)
+                    y1 = max(0, cy - nh // 2)
+                    matched_patch = floating_crop.crop((x1, y1, min(fw_crop, x1 + nw), min(fh_crop, y1 + nh)))
+                    if matched_patch.size[0] >= 8 and matched_patch.size[1] >= 8:
+                        if self.matcher.calc_color_fidelity(matched_patch, cand) < 0.45:
+                            continue
+                return True
+
+        return False
 
     def is_buff_present_in_floating_area(self, client_img: Image.Image, buff_item: Dict[str, Any]) -> bool:
         """Checks if a registered buff icon is currently active in the floating buff area."""
@@ -486,53 +593,8 @@ class SkillController:
             return False
 
         floating_crop = client_img.crop((fx, fy, x2, y2))
-        tpl_path = buff_item.get("template_path") or buff_item.get("icon_filename", "")
-        if not tpl_path:
-            return False
-
-        tpl_img = self.load_skill_template(tpl_path)
-        if tpl_img is None:
-            return False
-
-        threshold = float(buff_item.get("match_threshold", 0.68))
-
-        if not self.matcher or not hasattr(self.matcher, "match_template_in_image"):
-            return False
-
-        # 1. Exact direct template match (skip automatically inside matcher if template > floating_crop)
-        res = self.matcher.match_template_in_image(floating_crop, tpl_img, threshold=threshold)
-        if res is not None:
-            return True
-
-        # 2. Fallback: border-trimmed + slight multi-scale matching
-        # Handles slot-captured icons vs borderless floating icons of slightly different size
-        tw, th = tpl_img.size
-        base_inner = trim_slot_border(tpl_img, 0.16) if (tw >= 28 or th >= 28) else tpl_img
-        iw, ih = base_inner.size
-        fw_crop, fh_crop = floating_crop.size
-
-        for scale in (1.0, 0.90, 0.80, 0.72, 1.10):
-            # Avoid duplicate exact match if base_inner wasn't trimmed
-            if scale == 1.0 and base_inner is tpl_img:
-                continue
-            nw = int(round(iw * scale))
-            nh = int(round(ih * scale))
-            if nw < 12 or nh < 12 or nw > fw_crop or nh > fh_crop:
-                continue
-            cand = base_inner if (nw == iw and nh == ih) else base_inner.resize((nw, nh), Image.Resampling.BILINEAR)
-            res = self.matcher.match_template_in_image(floating_crop, cand, threshold=threshold)
-            if res is not None:
-                cx, cy, _ = res
-                if hasattr(self.matcher, "calc_color_fidelity"):
-                    x1 = max(0, cx - nw // 2)
-                    y1 = max(0, cy - nh // 2)
-                    matched_patch = floating_crop.crop((x1, y1, min(fw_crop, x1 + nw), min(fh_crop, y1 + nh)))
-                    if matched_patch.size[0] >= 8 and matched_patch.size[1] >= 8:
-                        if self.matcher.calc_color_fidelity(matched_patch, cand) < 0.45:
-                            continue
-                return True
-
-        return False
+        floating_cv = self.matcher._pil_to_cv2(floating_crop) if (self.matcher and hasattr(self.matcher, "_pil_to_cv2")) else None
+        return self._is_buff_in_crop(floating_crop, floating_cv, buff_item)
 
     def has_target_monster(self, client_img: Optional[Image.Image], target_cfg: Optional[Dict[str, Any]] = None) -> bool:
         """
@@ -570,30 +632,46 @@ class SkillController:
         if cw == 0 or ch == 0:
             return False
 
-        crop_rgb = crop.convert("RGB")
+        crop_rgb = crop if crop.mode == "RGB" else crop.convert("RGB")
         min_red = int(target_cfg.get("min_red_pixels", 25))
-
-        red_count = 0
-        dark_red_count = 0
-        gold_border_count = 0
 
         step_x = 1 if cw < 300 else 2
         step_y = 1 if ch < 100 else 2
 
+        if HAS_NUMPY:
+            arr = np.asarray(crop_rgb, dtype=np.int16)[::step_y, ::step_x]
+            r = arr[:, :, 0]
+            g = arr[:, :, 1]
+            b = arr[:, :, 2]
+            max_gb = np.maximum(g, b)
+            red_mask = (r > 120) & (g < 70) & (b < 70) & ((r - max_gb) > 40)
+            dark_red_mask = (~red_mask) & (r > 50) & (g < 30) & (b < 30) & ((r - max_gb) > 25)
+            red_count = int(np.count_nonzero(red_mask))
+            dark_red_count = int(np.count_nonzero(dark_red_mask))
+            total_red = red_count + dark_red_count
+            if total_red >= min_red or total_red >= 40:
+                return True
+            if red_count >= 15:
+                gold_mask = (~red_mask) & (~dark_red_mask) & (r > 110) & (g > 90) & (b < 100) & ((r - b) > 35) & (np.abs(r - g) < 55)
+                if int(np.count_nonzero(gold_mask)) >= 10:
+                    return True
+            return False
+
+        red_count = 0
+        dark_red_count = 0
+        gold_border_count = 0
+        pixels = crop_rgb.load()
+
         for y in range(0, ch, step_y):
             for x in range(0, cw, step_x):
-                r, g, b = crop_rgb.getpixel((x, y))
-                # Bright red monster HP bar
+                r, g, b = pixels[x, y][:3]
                 if r > 120 and g < 70 and b < 70 and (r - max(g, b) > 40):
                     red_count += 1
-                # Dark red HP bar background (empty bar slot)
                 elif r > 50 and g < 30 and b < 30 and (r - max(g, b) > 25):
                     dark_red_count += 1
-                # Gold/bronze UI border of the target plate
                 elif r > 110 and g > 90 and b < 100 and (r - b > 35) and abs(r - g) < 55:
                     gold_border_count += 1
 
-                # Early exit optimization: if we have already found enough red pixels, monster is targeted
                 if (red_count + dark_red_count) >= 40:
                     return True
 
@@ -643,15 +721,47 @@ class SkillController:
         if not buff_list:
             return
 
+        floating_crop: Optional[Image.Image] = None
+        floating_cv: Any = None
+
         if client_img is None:
-            client_img = self.screen.capture_client()
-        if client_img is None:
+            floating_area = buffs_cfg.get("floating_area", {})
+            fx = int(floating_area.get("x", 0))
+            fy = int(floating_area.get("y", 0))
+            fw = int(floating_area.get("w", 0))
+            fh = int(floating_area.get("h", 0))
+            if fw > 0 and fh > 0 and hasattr(self.screen, "capture_roi"):
+                floating_crop = self.screen.capture_roi(fx, fy, fw, fh)
+                if floating_crop is not None:
+                    floating_cv = self.matcher._pil_to_cv2(floating_crop) if (self.matcher and hasattr(self.matcher, "_pil_to_cv2")) else None
+                    client_img = None
+                else:
+                    client_img = self.screen.capture_client()
+            else:
+                client_img = self.screen.capture_client()
+
+        if client_img is not None:
+            floating_area = buffs_cfg.get("floating_area", {})
+            fx = int(floating_area.get("x", 0))
+            fy = int(floating_area.get("y", 0))
+            fw = int(floating_area.get("w", 0))
+            fh = int(floating_area.get("h", 0))
+            if fw <= 0 or fh <= 0:
+                return
+            x2 = min(client_img.width, fx + fw)
+            y2 = min(client_img.height, fy + fh)
+            if x2 <= fx or y2 <= fy:
+                return
+            floating_crop = client_img.crop((fx, fy, x2, y2))
+            floating_cv = self.matcher._pil_to_cv2(floating_crop) if (self.matcher and hasattr(self.matcher, "_pil_to_cv2")) else None
+
+        if floating_crop is None:
             return
 
         now = time.time()
 
         for idx, buff_item in enumerate(buff_list):
-            if not self.is_running:
+            if not self.is_running or self.is_paused:
                 break
             if not buff_item.get("enabled", True):
                 continue
@@ -664,7 +774,7 @@ class SkillController:
             if not hotkey or not tpl_path:
                 continue
 
-            is_present = self.is_buff_present_in_floating_area(client_img, buff_item)
+            is_present = self._is_buff_in_crop(floating_crop, floating_cv, buff_item)
 
             with self._lock:
                 self.buff_status[buff_id] = {
@@ -699,6 +809,10 @@ class SkillController:
 
         while self.is_running:
             try:
+                if self.is_paused:
+                    time.sleep(0.15)
+                    continue
+
                 cfg = self.get_skill_cfg()
                 if not cfg.get("enabled", True):
                     time.sleep(0.3)
@@ -706,16 +820,34 @@ class SkillController:
 
                 now = time.time()
 
-                # 1. Target Monster Check (throttled to every 0.15s to keep CPU low and avoid GDI contention)
+                # 1. Target Monster Check (uses ROI capture when full frame isn't needed this tick)
                 target_cfg = cfg.get("target_monster", DEFAULT_SKILL_CONFIG.get("target_monster", {}))
                 require_target = target_cfg.get("enabled", True)
                 area = target_cfg.get("area")
+                mode = cfg.get("mode", "smart_combo")
+                buffs_cfg = cfg.get("buffs", {})
+                buff_interval = float(buffs_cfg.get("check_interval_sec", 0.5))
+                need_full_frame = (mode == "smart_combo") or (buffs_cfg.get("enabled", True) and (now - last_buff_tick >= buff_interval))
 
                 client_img = None
                 if require_target and area and "x" in area and self.screen:
                     if now - last_target_check >= 0.15:
-                        client_img = self.screen.capture_client()
-                        has_target_cached = self.has_target_monster(client_img, target_cfg)
+                        ax = int(area.get("x", 0))
+                        ay = int(area.get("y", 0))
+                        aw = int(area.get("w", 0))
+                        ah = int(area.get("h", 0))
+                        if not need_full_frame and aw > 5 and ah > 5 and hasattr(self.screen, "capture_roi"):
+                            roi_img = self.screen.capture_roi(ax, ay, aw, ah)
+                            if roi_img is not None:
+                                roi_cfg = dict(target_cfg)
+                                roi_cfg["area"] = {"x": 0, "y": 0, "w": roi_img.width, "h": roi_img.height}
+                                has_target_cached = self.has_target_monster(roi_img, roi_cfg)
+                            else:
+                                client_img = self.screen.capture_client()
+                                has_target_cached = self.has_target_monster(client_img, target_cfg)
+                        else:
+                            client_img = self.screen.capture_client()
+                            has_target_cached = self.has_target_monster(client_img, target_cfg)
                         last_target_check = now
                         with self._lock:
                             self.has_target = has_target_cached
@@ -730,8 +862,6 @@ class SkillController:
                     last_hunt_tick = now
 
                 # 3. Auto Buff Check & Recast
-                buffs_cfg = cfg.get("buffs", {})
-                buff_interval = float(buffs_cfg.get("check_interval_sec", 0.5))
                 if buffs_cfg.get("enabled", True) and (now - last_buff_tick >= buff_interval):
                     self._run_buff_tick(buffs_cfg, client_img=client_img)
                     last_buff_tick = now
@@ -745,8 +875,6 @@ class SkillController:
                     continue
 
                 # 5. Main Skill Execution (Smart Combo or Timer Interval)
-                mode = cfg.get("mode", "smart_combo")
-
                 if mode == "smart_combo":
                     self._run_smart_combo_tick(cfg, client_img=client_img)
                 else:

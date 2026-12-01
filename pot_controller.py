@@ -47,6 +47,7 @@ class PotController:
         self.log_fn = logger or print
 
         self.is_running = False
+        self.is_paused = False
         self._thread: Optional[threading.Thread] = None
         self._lock = threading.Lock()
 
@@ -265,6 +266,7 @@ class PotController:
             if self.is_running:
                 return
             self.is_running = True
+            self.is_paused = False
             self.last_hp_pot_time = 0.0
             self.last_tp_pot_time = 0.0
             self.last_protect_skill_time = 0.0
@@ -275,6 +277,7 @@ class PotController:
     def stop(self):
         with self._lock:
             self.is_running = False
+            self.is_paused = False
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=1.0)
         self.log("🧪 [Auto Pot] Berhenti.")
@@ -282,6 +285,10 @@ class PotController:
     def _loop(self):
         while self.is_running:
             try:
+                if self.is_paused:
+                    time.sleep(0.15)
+                    continue
+
                 cfg = self.get_pot_cfg()
                 if not cfg.get("enabled", True):
                     time.sleep(0.5)
