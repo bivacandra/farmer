@@ -310,7 +310,7 @@ if exist "{str(target_abs.parent)}\\config.json.bak" (
 ping 127.0.0.1 -n 3 > nul
 tasklist /fi "imagename eq {target_abs.name}" 2>nul | find /i "{target_abs.name}" >nul
 if %errorlevel% neq 0 (
-    if exist "{str(target_abs)}" start "" "{str(target_abs)}"
+    if exist "{str(target_abs)}" start "" /D "{str(target_abs.parent)}" "{str(target_abs)}"
 )
 
 :: Hapus installer sementara dan file batch ini
@@ -340,7 +340,7 @@ if exist "{str(update_abs)}" (
 )
 
 :LAUNCH
-start "" "{str(target_abs)}"
+start "" /D "{str(target_abs.parent)}" "{str(target_abs)}"
 del "%~f0"
 exit
 

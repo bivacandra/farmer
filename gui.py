@@ -684,37 +684,21 @@ class FarmerGUI(ctk.CTk):
         stored_hash = self.config.get("security", "password_hash", None)
         if verify_password(entered, stored_hash):
             self.lbl_login_status.configure(text="✓ Akses Diterima!", text_color="#10B981")
-            self.after(150, self._unlock_app)
+            self.after(50, self._unlock_app)
         else:
             self.lbl_login_status.configure(text="❌ Password salah! Akses ditolak.", text_color="#EF4444")
             self.entry_login_pwd.delete(0, tk.END)
             self.entry_login_pwd.focus_set()
 
     def _unlock_app(self):
+        self.withdraw()
         self.frame_login.destroy()
 
-        # Switch to main dashboard
+        # Switch to main dashboard in a single hidden layout pass before mapping
         self.title(f"Tantra Farmer Macro {APP_VERSION}")
-        sw = self.winfo_screenwidth()
-        sh = self.winfo_screenheight()
-
         self.is_compact_mode = bool(self.config.get("ui", "compact_mode", False))
         self.is_character_dead = False
-
-        if self.is_compact_mode:
-            default_w = 520
-            default_h = min(760, max(560, sh - 70))
-            self.minsize(460, 480)
-            self.geometry(f"{default_w}x{default_h}")
-        else:
-            default_w = min(940, max(880, sw - 40))
-            default_h = min(780, max(640, sh - 80))
-            self.minsize(460, 480)
-            self.geometry(f"{default_w}x{default_h}")
-            self._center_window(default_w, default_h)
-
         self.resizable(True, True)
-        self._enable_dark_title_bar()
 
         # Apply dark theme styling
         self._setup_styles()
@@ -734,25 +718,22 @@ class FarmerGUI(ctk.CTk):
         self._responsive_labels = []
         self._responsive_checkbuttons = []
 
-        # Build UI layout
+        # Build ONLY essential frame + Dashboard immediately
         self._build_header()
         self._build_sidebar_and_content()
         self._build_footer()
 
-        # Apply initial compact/normal state consistently
-        self._apply_compact_mode(self.is_compact_mode, log_switch=False)
+        # Single geometry & compact/normal calculation before revealing window
+        self._apply_compact_mode(self.is_compact_mode, log_switch=False, center_normal=True)
+        self._enable_dark_title_bar()
+        self.deiconify()
 
-        # Setup hotkeys
-        self._setup_hotkeys()
-
-        # Auto-detect game window on startup/login
-        self.after(300, self._auto_detect_game_window)
-
-        # Background update check from GitHub Releases
-        self.after(1000, lambda: self._check_update_in_background(silent=True))
-
-        # Check if running in a temporary or unextracted ZIP folder
-        self.after(500, self._check_temp_environment)
+        # Start Dashboard live pot/session status loop and defer non-visual OS hooks
+        self._start_pot_status_loop()
+        self.after(200, self._setup_hotkeys)
+        self.after(400, self._auto_detect_game_window)
+        self.after(1200, lambda: self._check_update_in_background(silent=True))
+        self.after(700, self._check_temp_environment)
 
     def _check_temp_environment(self):
         if not getattr(sys, "frozen", False):
@@ -1280,7 +1261,7 @@ class FarmerGUI(ctk.CTk):
         self.config.set("ui", "compact_mode", self.is_compact_mode)
         self.config.save()
 
-    def _apply_compact_mode(self, is_compact: bool, log_switch: bool = True):
+    def _apply_compact_mode(self, is_compact: bool, log_switch: bool = True, center_normal: bool = False):
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
 
@@ -1313,7 +1294,12 @@ class FarmerGUI(ctk.CTk):
             self.minsize(460, 480)
             norm_w = min(960, max(880, sw - 40))
             norm_h = min(780, max(620, sh - 80))
-            self.geometry(f"{norm_w}x{norm_h}")
+            if center_normal:
+                cx = max(0, (sw - norm_w) // 2)
+                cy = max(0, (sh - norm_h) // 2)
+                self.geometry(f"{norm_w}x{norm_h}+{cx}+{cy}")
+            else:
+                self.geometry(f"{norm_w}x{norm_h}")
             if hasattr(self, "btn_toggle_compact"):
                 self.btn_toggle_compact.configure(text="Compact", fg_color="#1A2230", hover_color="#242F42", text_color="#D1D5DB")
             if hasattr(self, "title_lbl"):
@@ -1323,6 +1309,11 @@ class FarmerGUI(ctk.CTk):
 
             if log_switch and hasattr(self, "txt_log"):
                 self.append_log("Tampilan dialihkan ke Mode Normal.")
+
+        if hasattr(self, "btn_update_pill") and self.btn_update_pill.winfo_exists():
+            lat = getattr(self, "_latest_available_version", "")
+            if lat:
+                self.btn_update_pill.configure(text=f"☁️ {lat}" if is_compact else f"☁️ Update {lat}")
 
         # Pastikan seluruh panel (sidebar, footer, kontrol, mode, shortcut, log) tetap tampil di Compact & Normal
         if hasattr(self, "sidebar_frame") and hasattr(self, "content_area") and not self.sidebar_frame.winfo_ismapped():
@@ -1429,9 +1420,9 @@ class FarmerGUI(ctk.CTk):
         # Default active tab
         self.select_tab("dashboard")
 
-        # Stagger building remaining tabs smoothly while Dashboard is already interactive
+        # Wait until Dashboard settles before silently pre-warming other tabs one by one
         deferred = [k for k in self._tab_builders.keys() if k != "dashboard"]
-        self.after(35, lambda q=deferred: self._build_next_deferred_tab(q))
+        self.after(800, lambda q=deferred: self._build_next_deferred_tab(q))
 
     def _ensure_tab_built(self, key: str):
         if key in getattr(self, "_built_tabs", ()):
@@ -1445,13 +1436,17 @@ class FarmerGUI(ctk.CTk):
     def _build_next_deferred_tab(self, queue_keys: List[str]):
         if not queue_keys or not self.winfo_exists():
             return
+        if getattr(getattr(self, "bot", None), "is_running", False):
+            # Yield cleanly to running macro rather than creating widgets mid-combat
+            self.after(500, lambda q=queue_keys: self._build_next_deferred_tab(q))
+            return
         next_key = queue_keys.pop(0)
         try:
             self._ensure_tab_built(next_key)
         except Exception:
             pass
         if queue_keys:
-            self.after(35, lambda q=queue_keys: self._build_next_deferred_tab(q))
+            self.after(200, lambda q=queue_keys: self._build_next_deferred_tab(q))
 
     def _build_notebook(self):
         self._build_sidebar_and_content()
@@ -5642,7 +5637,12 @@ class FarmerGUI(ctk.CTk):
             manual_inner, "📐 Terapkan Koordinat Manual", command=self._save_manual_coords, variant="secondary", height=30, font_size=10, bold=False
         ).pack(anchor=tk.W, pady=(8, 0))
 
-        # Start periodic update for Pot tab
+        self._start_pot_status_loop()
+
+    def _start_pot_status_loop(self):
+        if getattr(self, "_pot_poll_started", False):
+            return
+        self._pot_poll_started = True
         self.after(300, self._update_pot_status)
 
     def _save_pot_settings(self, silent: bool = False):
@@ -5848,22 +5848,35 @@ class FarmerGUI(ctk.CTk):
             entry.insert(0, str(val))
 
     def _update_pot_labels_with_values(self, hp_pct: Optional[float], tp_pct: Optional[float]):
+        pot_cfg = self.config.get("auto_pot", DEFAULT_POT_CONFIG)
         try:
-            hp_thresh = float(self.entry_hp_threshold.get().strip() or "50")
+            if hasattr(self, "entry_hp_threshold"):
+                hp_thresh = float(self.entry_hp_threshold.get().strip() or "50")
+            else:
+                hp_thresh = float(pot_cfg.get("hp", {}).get("threshold_pct", 50))
         except ValueError:
             hp_thresh = 50.0
 
         try:
-            tp_thresh = float(self.entry_tp_threshold.get().strip() or "50")
+            if hasattr(self, "entry_tp_threshold"):
+                tp_thresh = float(self.entry_tp_threshold.get().strip() or "50")
+            else:
+                tp_thresh = float(pot_cfg.get("tp", {}).get("threshold_pct", 50))
         except ValueError:
             tp_thresh = 50.0
 
         try:
-            prot_thresh = float(self.entry_protect_threshold.get().strip() or "30")
+            if hasattr(self, "entry_protect_threshold"):
+                prot_thresh = float(self.entry_protect_threshold.get().strip() or "30")
+            else:
+                prot_thresh = float(pot_cfg.get("protect", {}).get("threshold_pct", 30))
         except ValueError:
             prot_thresh = 30.0
 
-        prot_en = bool(getattr(self, "var_protect_enabled", tk.BooleanVar(value=False)).get())
+        if hasattr(self, "var_protect_enabled"):
+            prot_en = bool(self.var_protect_enabled.get())
+        else:
+            prot_en = bool(pot_cfg.get("protect", {}).get("enabled", False))
         is_dead = bool(getattr(self, "is_character_dead", False))
         any_running = bool(getattr(self.bot, "is_running", False) or getattr(self.bot.pots, "is_running", False))
         hp_key = None if hp_pct is None else round(hp_pct, 1)
@@ -5874,7 +5887,7 @@ class FarmerGUI(ctk.CTk):
         self._last_pot_ui_sig = sig
 
         if hp_pct is not None:
-            if hp_pct <= prot_thresh and getattr(self, "var_protect_enabled", tk.BooleanVar(value=False)).get():
+            if hp_pct <= prot_thresh and prot_en:
                 prot_color = "#EF4444"
                 prot_tag = "[KRITIS - TRIGGER PROTECT/HEAL]"
             else:
@@ -5892,7 +5905,8 @@ class FarmerGUI(ctk.CTk):
             else:
                 color = "#10B981"
                 tag = "[Aman]"
-            self.lbl_hp_status.configure(text=f"❤️ HP Saat Ini: {hp_pct:.1f}% {tag}", text_color=color)
+            if hasattr(self, "lbl_hp_status"):
+                self.lbl_hp_status.configure(text=f"❤️ HP Saat Ini: {hp_pct:.1f}% {tag}", text_color=color)
             if hasattr(self, "bar_hp"):
                 self.bar_hp.configure(progress_color=color)
                 self.bar_hp.set(max(0.0, min(1.0, hp_pct / 100.0)))
@@ -5902,7 +5916,8 @@ class FarmerGUI(ctk.CTk):
             if hasattr(self, "lbl_dash_hp_pct"):
                 self.lbl_dash_hp_pct.configure(text=f"{hp_pct:.1f}%  {tag}", text_color=color)
         else:
-            self.lbl_hp_status.configure(text="❤️ HP: Tidak terbaca", text_color="#9CA3AF")
+            if hasattr(self, "lbl_hp_status"):
+                self.lbl_hp_status.configure(text="❤️ HP: Tidak terbaca", text_color="#9CA3AF")
             if hasattr(self, "bar_hp"):
                 self.bar_hp.configure(progress_color="#374151")
                 self.bar_hp.set(0.0)
@@ -5927,7 +5942,8 @@ class FarmerGUI(ctk.CTk):
                 bar_color = "#3B82F6"
                 txt_color = "#60A5FA"
                 tag = "[Aman]"
-            self.lbl_tp_status.configure(text=f"💙 TP Saat Ini: {tp_pct:.1f}% {tag}", text_color=txt_color)
+            if hasattr(self, "lbl_tp_status"):
+                self.lbl_tp_status.configure(text=f"💙 TP Saat Ini: {tp_pct:.1f}% {tag}", text_color=txt_color)
             if hasattr(self, "bar_tp"):
                 self.bar_tp.configure(progress_color=bar_color)
                 self.bar_tp.set(max(0.0, min(1.0, tp_pct / 100.0)))
@@ -5937,7 +5953,8 @@ class FarmerGUI(ctk.CTk):
             if hasattr(self, "lbl_dash_tp_pct"):
                 self.lbl_dash_tp_pct.configure(text=f"{tp_pct:.1f}%  {tag}", text_color=txt_color)
         else:
-            self.lbl_tp_status.configure(text="💙 TP: Tidak terbaca", text_color="#9CA3AF")
+            if hasattr(self, "lbl_tp_status"):
+                self.lbl_tp_status.configure(text="💙 TP: Tidak terbaca", text_color="#9CA3AF")
             if hasattr(self, "bar_tp"):
                 self.bar_tp.configure(progress_color="#374151")
                 self.bar_tp.set(0.0)
@@ -7199,30 +7216,61 @@ class FarmerGUI(ctk.CTk):
 
     def _on_update_found(self, update_info: dict, silent: bool = False, auto_apply: bool = False):
         latest = update_info.get("latest_version", "")
+        self._latest_available_version = latest
         target_hdr = getattr(self, "header_inner", None) or getattr(self, "header_frame", None)
         if target_hdr is not None and target_hdr.winfo_exists():
+            pill_txt = f"☁️ {latest}" if getattr(self, "is_compact_mode", False) else f"☁️ Update {latest}"
             if not hasattr(self, "btn_update_pill") or not self.btn_update_pill.winfo_exists():
-                self.btn_update_pill = self._make_obsidian_btn(
+                self.btn_update_pill = ctk.CTkButton(
                     target_hdr,
-                    f"⚡ Update {latest}",
-                    command=lambda: self.prompt_update(update_info),
-                    variant="warning",
-                    height=24,
-                    font_size=10
+                    text=pill_txt,
+                    font=("Segoe UI", 10, "bold"),
+                    fg_color="#1D4ED8",
+                    hover_color="#2563EB",
+                    border_width=1,
+                    border_color="#60A5FA",
+                    text_color="#FFFFFF",
+                    corner_radius=12,
+                    height=26,
+                    width=10,
+                    command=lambda info=update_info: self._start_cloud_update(info)
                 )
-                pack_after = getattr(self, "btn_toggle_compact", None)
-                if pack_after is not None and pack_after.winfo_exists():
-                    self.btn_update_pill.pack(side=tk.LEFT, padx=(8, 0), after=pack_after)
-                else:
-                    self.btn_update_pill.pack(side=tk.LEFT, padx=(8, 0))
+                self.btn_update_pill.pack(side=tk.RIGHT, padx=(0, 8))
+                self._bind_sidebar_tooltip(
+                    self.btn_update_pill,
+                    f"Unduh & pasang update {latest} lalu restart otomatis"
+                )
+            else:
+                self.btn_update_pill.configure(
+                    text=pill_txt,
+                    command=lambda info=update_info: self._start_cloud_update(info)
+                )
 
-        self.append_log(f"🔔 Pembaruan tersedia: {latest} (versi saat ini: {APP_VERSION}).")
+        self.append_log(f"🔔 Pembaruan tersedia: {latest} (versi saat ini: {APP_VERSION}). Klik ikon ☁️ di atas untuk update.")
 
         if auto_apply:
             self.show_toast(f"⬇️ Memulai unduhan & pembaruan {latest}...", level="info")
             self.start_download_update(update_info)
+        elif silent:
+            self.show_toast(f"☁️ Update {latest} siap! Klik tombol awan di atas untuk update.", level="info", duration_ms=4000)
         else:
             self.prompt_update(update_info)
+
+    def _start_cloud_update(self, update_info: dict):
+        """Directly downloads update, closes app, installs silently, and auto-relaunches."""
+        if getattr(self, "_is_updating_now", False):
+            return
+        latest = update_info.get("latest_version", "")
+        if getattr(getattr(self, "bot", None), "is_running", False):
+            if not messagebox.askyesno(
+                "Makro Sedang Berjalan",
+                f"Makro sedang aktif. Hentikan makro lalu langsung unduh, update ke {latest}, dan restart otomatis sekarang?"
+            ):
+                return
+            self.stop_macro()
+
+        self.show_toast(f"☁️ Mengunduh update {latest} & siap restart otomatis...", level="info")
+        self.start_download_update(update_info)
 
     def prompt_update(self, update_info: dict):
         latest = update_info.get("latest_version", "")
@@ -7250,6 +7298,10 @@ class FarmerGUI(ctk.CTk):
         if not url:
             messagebox.showerror("Error", "URL unduhan pembaruan tidak ditemukan.")
             return
+
+        self._is_updating_now = True
+        if hasattr(self, "btn_update_pill") and self.btn_update_pill.winfo_exists():
+            self.btn_update_pill.configure(state="disabled", text="☁️ Mengunduh...")
 
         # Modal dialog progres unduh
         dlg = ctk.CTkToplevel(self)
@@ -7289,6 +7341,11 @@ class FarmerGUI(ctk.CTk):
         def on_cancel():
             nonlocal is_cancelled
             is_cancelled = True
+            self._is_updating_now = False
+            if hasattr(self, "btn_update_pill") and self.btn_update_pill.winfo_exists():
+                lat = getattr(self, "_latest_available_version", "")
+                pill_txt = f"☁️ {lat}" if getattr(self, "is_compact_mode", False) else f"☁️ Update {lat}"
+                self.btn_update_pill.configure(state="normal", text=pill_txt)
             dlg.destroy()
 
         btn_cancel = self._make_obsidian_btn(dlg, "Batal", command=on_cancel, variant="secondary", height=28, width=90, font_size=10, bold=False)
@@ -7327,6 +7384,11 @@ class FarmerGUI(ctk.CTk):
                 pass
             except Exception as e:
                 def on_err():
+                    self._is_updating_now = False
+                    if hasattr(self, "btn_update_pill") and self.btn_update_pill.winfo_exists():
+                        lat = getattr(self, "_latest_available_version", "")
+                        pill_txt = f"☁️ {lat}" if getattr(self, "is_compact_mode", False) else f"☁️ Update {lat}"
+                        self.btn_update_pill.configure(state="normal", text=pill_txt)
                     if dlg.winfo_exists():
                         dlg.destroy()
                     messagebox.showerror("Gagal Update", f"Error saat mengunduh pembaruan: {e}")

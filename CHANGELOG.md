@@ -5,6 +5,21 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.5.9] - 2026-12-01
+
+### ⚡ Performance & Startup Smoothness
+- **Buka Dashboard Seketika Pasca-Login (1x Layout Pass + Idle Pre-Warm)**:
+  - Mempersingkat jeda login (`50ms`), menyembunyikan jendela singkat selama transisi `_unlock_app()` untuk mengeksekusi penataan geometri 1x saja tanpa kedipan, serta menunda pemasangan global hotkey (`200ms`) agar Dashboard tampil duluan secara instan.
+  - Menunda pemanasan tab lain ke `800ms` setelah login dan membangun 1 tab per `200ms` saat idle (menahan otomatis saat makro berjalan) sehingga Dashboard langsung responsif sambil tetap menjaga klik pertama tab lain tetap cepat.
+  - Menjadikan Dashboard HUD (`_start_pot_status_loop`, `_update_pot_labels_with_values`) berdiri mandiri dengan fallback config tanpa bergantung pada tab Auto Pot.
+
+### 🟢 Added & Improved (Auto-Updater)
+- **Tombol Cloud Download 1-Klik di Header Atas (`☁️ Update ...`)**:
+  - Ketika pembaruan baru terdeteksi saat startup (`silent=True`), aplikasi menampilkan tombol `☁️ Update vX.Y.Z` (atau `☁️ vX.Y.Z` pada Compact Mode) di samping badge status tanpa popup pengganggu saat startup.
+  - Mengklik tombol tersebut langsung mengunduh update, menutup aplikasi, memasang pembaruan secara silent, dan membuka ulang aplikasi secara otomatis (disertai guard anti double-click dan `/D` working directory di `updater.bat`).
+
+---
+
 ## [v1.5.8] - 2026-12-01
 
 ### ⚡ Performance & UI Responsiveness
