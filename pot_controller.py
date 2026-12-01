@@ -98,19 +98,26 @@ class PotController:
         if w <= 0 or h <= 0 or img is None:
             return 0.0
 
+        img_w, img_h = img.size
         sample_ratios = [0.15, 0.25, 0.35, 0.80]
-        sample_ys = list(dict.fromkeys([y + max(0, min(h - 1, int(h * r))) for r in sample_ratios]))
+        sample_ys = [
+            sy for sy in dict.fromkeys(y + max(0, min(h - 1, int(h * r))) for r in sample_ratios)
+            if 0 <= sy < img_h
+        ]
+        if not sample_ys:
+            return 0.0
 
+        pixels = img.load()
         filled_cols = 0
         consecutive_empty = 0
 
         for col in range(w):
             cx = x + col
             col_filled = False
-            for sy in sample_ys:
-                if 0 <= cx < img.width and 0 <= sy < img.height:
-                    r, g, b = img.getpixel((cx, sy))[:3]
-                    if is_filled_fn(r, g, b):
+            if 0 <= cx < img_w:
+                for sy in sample_ys:
+                    px = pixels[cx, sy]
+                    if is_filled_fn(px[0], px[1], px[2]):
                         col_filled = True
                         break
             if col_filled:
@@ -124,6 +131,40 @@ class PotController:
 
         pct = max(0.0, min(100.0, (filled_cols / float(w)) * 100.0))
         return pct
+
+    def _read_hp_tp_from_cfg(
+        self, cfg: Dict[str, Any], client_img: Optional[Image.Image] = None
+    ) -> Tuple[Optional[float], Optional[float]]:
+        """Reads HP and TP percentages using minimal ROI capture when client_img is omitted."""
+        hp_box = cfg.get("hp", {}).get("box", DEFAULT_POT_CONFIG["hp"]["box"])
+        tp_box = cfg.get("tp", {}).get("box", DEFAULT_POT_CONFIG["tp"]["box"])
+
+        if client_img is None and hasattr(self.screen, "capture_roi"):
+            hx, hy, hw, hh = int(hp_box.get("x", 0)), int(hp_box.get("y", 0)), int(hp_box.get("w", 0)), int(hp_box.get("h", 0))
+            tx, ty, tw, th = int(tp_box.get("x", 0)), int(tp_box.get("y", 0)), int(tp_box.get("w", 0)), int(tp_box.get("h", 0))
+            rx1 = max(0, min(hx, tx))
+            ry1 = max(0, min(hy, ty))
+            rx2 = max(hx + hw, tx + tw)
+            ry2 = max(hy + hh, ty + th)
+            if rx2 > rx1 and ry2 > ry1:
+                roi_img = self.screen.capture_roi(rx1, ry1, rx2 - rx1, ry2 - ry1)
+                if roi_img is not None:
+                    hp_pct = self.calc_bar_percentage(
+                        roi_img, {"x": hx - rx1, "y": hy - ry1, "w": hw, "h": hh}, self.is_hp_pixel
+                    )
+                    tp_pct = self.calc_bar_percentage(
+                        roi_img, {"x": tx - rx1, "y": ty - ry1, "w": tw, "h": th}, self.is_tp_pixel
+                    )
+                    return hp_pct, tp_pct
+
+        if client_img is None:
+            client_img = self.screen.capture_client()
+        if client_img is None:
+            return None, None
+        return (
+            self.calc_bar_percentage(client_img, hp_box, self.is_hp_pixel),
+            self.calc_bar_percentage(client_img, tp_box, self.is_tp_pixel),
+        )
 
     def read_hp_percentage(self, client_img: Optional[Image.Image] = None) -> Optional[float]:
         if client_img is None:
@@ -141,14 +182,12 @@ class PotController:
 
     def get_current_readings(self, client_img: Optional[Image.Image] = None) -> Tuple[Optional[float], Optional[float]]:
         """
-        Captures client screen and returns (hp_percent, tp_percent).
+        Captures client screen (or minimal HP/TP ROI) and returns (hp_percent, tp_percent).
         Updates runtime trackers for GUI consumption.
         """
         try:
-            if client_img is None:
-                client_img = self.screen.capture_client()
-            hp = self.read_hp_percentage(client_img)
-            tp = self.read_tp_percentage(client_img)
+            cfg = self.get_pot_cfg()
+            hp, tp = self._read_hp_tp_from_cfg(cfg, client_img=client_img)
             with self._lock:
                 self.current_hp_pct = hp
                 self.current_tp_pct = tp
@@ -253,14 +292,12 @@ class PotController:
                 tp_cfg = cfg.get("tp", {})
                 prot_cfg = cfg.get("protect", {})
 
-                client_img = self.screen.capture_client()
-                if client_img is None:
+                hp_pct, tp_pct = self._read_hp_tp_from_cfg(cfg)
+                if hp_pct is None and tp_pct is None:
                     time.sleep(interval)
                     continue
 
                 now = time.time()
-                hp_pct = self.read_hp_percentage(client_img)
-                tp_pct = self.read_tp_percentage(client_img)
 
                 with self._lock:
                     self.current_hp_pct = hp_pct

@@ -5,6 +5,66 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.5.6] - 2026-12-01
+
+### ⚡ Performance & Stability
+- **Optimasi Template Matcher & Whitelist Caching**:
+  - Menambahkan cache in-memory dengan validasi signature file (`mtime` + `size`) pada `TemplateMatcher` untuk gambar template, array OpenCV BGR (`cv2`), serta varian ikon whitelist/blacklist yang sudah di-resize (`cv_small`, `cv_exact`, `cv_needle`).
+  - Memindahkan konversi slot ke luar loop pencocokan ikon dan menggunakan `np.asarray` tanpa salinan ekstra untuk memangkas beban CPU dan disk I/O.
+- **Screen Capture Micro-Cache & ROI Capture**:
+  - Menambahkan micro-cache `40ms` (dengan dukungan `force_refresh`) pada `ScreenCapture.capture_client()` agar worker yang aktif bersamaan tidak menangkap layar penuh berulang secara duplikat.
+  - Menambahkan `ScreenCapture.capture_roi()` untuk menangkap area sub-persegi kecil secara langsung.
+- **Optimasi Auto Pot Bar Reading**:
+  - Mengubah `PotController` agar hanya menangkap ROI gabungan kotak bar HP & TP via `capture_roi()` (bukan `1024x768` penuh setiap `0.2s`) dan mengganti loop `img.getpixel()` dengan akses buffer langsung `img.load()`.
+- **Efisiensi UI Loop & Pencegahan Memory Bloat (Overnight Ready)**:
+  - Menambahkan state *dirty-checking* dan interval adaptif pada `_set_header_status`, `_update_skill_countdowns`, dan `_update_pot_status` agar widget CustomTkinter tidak terus di-redraw ketika nilai/tab tidak berubah.
+  - Membatasi buffer tampilan `txt_log` maksimal `600` baris serta menjaga posisi auto-scroll hanya ketika scrollbar berada di bagian bawah.
+
+### 🎨 UI & UX Improvements
+- **Dashboard Bebas Lag Scroll (*Smooth Scrolling*)**:
+  - Menghentikan animasi blink/pulse header saat `RUNNING`, menambahkan debounce `55ms` pada hover card shortcut Dashboard untuk mencegah redraw saat scroll, serta menghilangkan nested `CTkScrollableFrame` pada daftar Smart Combo & Auto Buff.
+- **Aktivitas 1-Baris & Riwayat Lipat (*User-Friendly Activity Log*)**:
+  - Mengganti kotak log permanen di Dashboard menjadi strip ringkas 1 baris (`📋 AKTIVITAS`) dengan tombol **`Lihat Riwayat`** / **`Tutup Riwayat`** agar Dashboard lebih ringkas dan tidak memerlukan scroll.
+  - Menyaring pesan teknis per-tick/per-slot secara otomatis (hanya tampil jika opsi **`Detail`** dicentang), sementara safety stop, peringatan penuh, error, dan ringkasan tugas tetap tampil jelas.
+
+---
+
+## [v1.5.5] - 2026-12-01
+
+### 🛠️ Fixed
+- **Perbaikan Verifikasi SSL Auto-Updater**: Membundel `certifi` (`cacert.pem`) dan memuat Windows ROOT/CA certificate store di `updater.py` untuk mengatasi error `SSL: CERTIFICATE_VERIFY_FAILED` pada executable Windows, serta pengamanan callback dialog download saat jendela ditutup.
+
+---
+
+## [v1.5.4] - 2026-12-01
+
+### 🛠️ Fixed
+- **Resilient Auto-Updater & Instant Manual Update**: Menambahkan fallback web GitHub bebas rate-limit saat pemeriksaan pembaruan, menampilkan pesan error eksplisit pada pengecekan manual, mengarahkan unduhan pembaruan ke `%TEMP%/TantraFarmer_update`, serta langsung mengunduh, memasang, dan me-restart saat pengguna menekan `Cek Update`.
+
+---
+
+## [v1.5.3] - 2026-12-01
+
+### 🎨 Changed & Fixed
+- **Migrasi UI Obsidian Dark CustomTkinter**: Pembaruan antarmuka penuh (Login, Header, Sidebar 56px, Dashboard HUD 1 layar, Tab 2–9, dan dialog) lengkap dengan dukungan **Compact Mode (520px)**.
+- **Perbaikan Auto Skill & Storage Withdraw**: Pemotongan border ikon Auto Buff, kalibrasi bar quickslot vertikal 2x10 (`1-0` & `F1-F10`), pengamanan trigger tombol hunting `E/R/F`, kartu status mode aktif, dan toggle switch aktif/nonaktif per item di Blacklist Tarik Gudang.
+
+---
+
+## [v1.5.1] - [v1.5.2] - 2026-11-30
+
+### 🛠️ Fixed
+- **Installer Silent Update & Perlindungan `config.json`**: Mengutamakan installer `TantraFarmer-Setup.exe` mode silent untuk mengganti seluruh file aplikasi lama dan relaunch otomatis, serta mengecualikan/mem-backup `config.json` agar pengaturan dan kalibrasi pengguna tidak tertimpa saat update.
+
+---
+
+## [v1.4.0] - [v1.5.0] - 2026-11-27
+
+### 🟢 Added & Improved
+- **Smart Combo, Target Monster Detection, Auto Buff & Protect/Heal**: Menambahkan rotasi Smart Combo berbasis deteksi cooldown visual, kalibrasi area Target Monster (*auto hold* saat target kosong), deteksi Floating Buff Area otomatis, pemicu darurat Skill Protect/Heal terkalibrasi HP bar, serta perombakan desain GUI modern dan thread-safety capture MSS.
+
+---
+
 ## [v1.3.0] - 2026-11-26
 
 ### 🟢 Added & Feature Release

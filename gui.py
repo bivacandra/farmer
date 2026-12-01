@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+from collections import deque
 from pathlib import Path
 from typing import Optional, Tuple, Dict, Any, List, Callable
 import tkinter as tk
@@ -1108,6 +1109,10 @@ class FarmerGUI(ctk.CTk):
         self._start_status_pulsing()
 
     def _set_header_status(self, text: str, dot_color: str, text_color: str = "#F3F4F6", pill_bg: str = "#131822", border_color: str = "#1F2937"):
+        sig = (text, dot_color, text_color, pill_bg, border_color)
+        if getattr(self, "_last_header_status_sig", None) == sig:
+            return
+        self._last_header_status_sig = sig
         if hasattr(self, "status_pill") and self.status_pill.winfo_exists():
             self.status_pill.configure(fg_color=pill_bg, border_color=border_color)
         if hasattr(self, "status_dot") and self.status_dot.winfo_exists():
@@ -1124,20 +1129,16 @@ class FarmerGUI(ctk.CTk):
             return
 
         if getattr(self, "is_character_dead", False):
-            self._pulse_state = (getattr(self, "_pulse_state", 0) + 1) % 2
-            dot_c = "#EF4444" if self._pulse_state == 0 else "#F87171"
-            self._set_header_status("KARAKTER MATI", dot_color=dot_c, text_color="#FFFFFF", pill_bg="#7F1D1D", border_color="#EF4444")
+            self._set_header_status("KARAKTER MATI", dot_color="#EF4444", text_color="#FFFFFF", pill_bg="#7F1D1D", border_color="#EF4444")
         elif getattr(self.bot, "is_running", False):
-            self._pulse_state = (getattr(self, "_pulse_state", 0) + 1) % 3
-            dot_colors = ["#10B981", "#34D399", "#6EE7B7"]
             mode = getattr(self, "current_running_task_name", "") or self.selected_mode.get()
-            self._set_header_status(f"RUNNING ({mode})", dot_color=dot_colors[self._pulse_state], text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
+            self._set_header_status(f"RUNNING ({mode})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
         else:
             start_hk = self.config.get("hotkeys", "start", "f11").upper()
             stop_hk = self.config.get("hotkeys", "stop", "f12").upper()
             self._set_header_status(f"IDLE ({start_hk} | {stop_hk})", dot_color="#10B981", text_color="#9CA3AF", pill_bg="#131822", border_color="#1F2937")
 
-        self.after(500, self._pulse_status_loop)
+        self.after(1000, self._pulse_status_loop)
 
     def toggle_compact_mode(self):
         self.is_compact_mode = not self.is_compact_mode
@@ -1785,18 +1786,42 @@ class FarmerGUI(ctk.CTk):
             )
             hk_badge.pack(side=tk.RIGHT, padx=(4, 8))
 
+            hover_state = {"timer": None, "active": False}
+
+            def _apply_hover(entering: bool):
+                hover_state["timer"] = None
+                if hover_state["active"] == entering or not sc.winfo_exists():
+                    return
+                hover_state["active"] = entering
+                if entering:
+                    sc.configure(fg_color="#1E2636", border_color=accent_color)
+                else:
+                    sc.configure(fg_color="#161C28", border_color="#1F2937")
+
             def on_enter(e):
-                sc.configure(fg_color="#1E2636", border_color=accent_color)
+                if hover_state["timer"] is not None:
+                    self.after_cancel(hover_state["timer"])
+                # Debounce hover redraw so fast wheel scrolling across cards causes zero repaints
+                hover_state["timer"] = self.after(55, lambda: _apply_hover(True))
 
             def on_leave(e):
-                sc.configure(fg_color="#161C28", border_color="#1F2937")
+                if not sc.winfo_exists():
+                    return
+                rx, ry = sc.winfo_rootx(), sc.winfo_rooty()
+                px, py = sc.winfo_pointerx(), sc.winfo_pointery()
+                if rx <= px < (rx + sc.winfo_width()) and ry <= py < (ry + sc.winfo_height()):
+                    return
+                if hover_state["timer"] is not None:
+                    self.after_cancel(hover_state["timer"])
+                    hover_state["timer"] = None
+                _apply_hover(False)
 
             def on_click(e):
                 self.run_specific_task(task_name)
 
+            sc.bind("<Enter>", on_enter)
+            sc.bind("<Leave>", on_leave)
             for w in (sc, accent_bar, lbl_name, hk_badge):
-                w.bind("<Enter>", on_enter)
-                w.bind("<Leave>", on_leave)
                 w.bind("<Button-1>", on_click)
 
             return hk_badge
@@ -1807,8 +1832,12 @@ class FarmerGUI(ctk.CTk):
         self.lbl_quick_popup_hk = _make_shortcut_card(1, 1, "Tutup Popup", pop_hk, "#F59E0B", "dismiss_popup")
 
         # ---------------------------------------------------------------------
-        # 5. LOG EKSEKUSI AKTIF
+        # 5. AKTIVITAS & RIWAYAT (Ringkas 1-Baris, Bisa Dibuka Jika Perlu)
         # ---------------------------------------------------------------------
+        self.is_log_expanded = bool(self.config.get("ui", "show_activity_log", False))
+        self.var_debug_log = tk.BooleanVar(value=bool(self.config.get("ui", "debug_log", False)))
+        self._log_history = deque(maxlen=400)
+
         self.dash_log_card = ctk.CTkFrame(
             container,
             fg_color="#131822",
@@ -1816,7 +1845,10 @@ class FarmerGUI(ctk.CTk):
             border_width=1,
             border_color="#1F2937"
         )
-        self.dash_log_card.pack(fill=tk.BOTH, expand=True, pady=(0, 2))
+        if self.is_log_expanded:
+            self.dash_log_card.pack(fill=tk.BOTH, expand=True, pady=(0, 2))
+        else:
+            self.dash_log_card.pack(fill=tk.X, expand=False, pady=(0, 2))
 
         log_inner = ctk.CTkFrame(self.dash_log_card, fg_color="transparent")
         log_inner.pack(fill=tk.BOTH, expand=True, padx=10, pady=7)
@@ -1826,17 +1858,39 @@ class FarmerGUI(ctk.CTk):
 
         ctk.CTkLabel(
             log_head,
-            text="📊 LOG EKSEKUSI AKTIF",
+            text="📋 AKTIVITAS",
             font=("Segoe UI", 11, "bold"),
             text_color="#F3F4F6",
             height=20
         ).pack(side=tk.LEFT)
 
         def clear_log():
+            self._log_history.clear()
             self.txt_log.delete("1.0", tk.END)
-            self.append_log("Log konsol dibersihkan.")
+            self._set_label_if_changed(
+                "dash_last_activity",
+                self.lbl_dash_last_activity,
+                "Riwayat dibersihkan. Siap dijalankan.",
+                "#9CA3AF"
+            )
 
-        ctk.CTkButton(
+        self.btn_toggle_log = ctk.CTkButton(
+            log_head,
+            text="🔼 Tutup Riwayat" if self.is_log_expanded else "🔽 Lihat Riwayat",
+            font=("Segoe UI", 10, "bold"),
+            fg_color="#1A2230",
+            hover_color="#242F42",
+            border_width=1,
+            border_color="#1F2937",
+            text_color="#D1D5DB",
+            corner_radius=6,
+            height=22,
+            width=102,
+            command=self._toggle_activity_log
+        )
+        self.btn_toggle_log.pack(side=tk.RIGHT)
+
+        self.btn_clear_log = ctk.CTkButton(
             log_head,
             text="Bersihkan",
             font=("Segoe UI", 10, "bold"),
@@ -1847,21 +1901,55 @@ class FarmerGUI(ctk.CTk):
             text_color="#9CA3AF",
             corner_radius=6,
             height=22,
-            width=76,
+            width=72,
             command=clear_log
-        ).pack(side=tk.RIGHT)
+        )
 
-        log_box_frame = ctk.CTkFrame(
+        self.chk_debug_log = ctk.CTkCheckBox(
+            log_head,
+            text="Detail",
+            variable=self.var_debug_log,
+            font=("Segoe UI", 10),
+            text_color="#9CA3AF",
+            checkbox_width=14,
+            checkbox_height=14,
+            border_width=1,
+            width=58,
+            height=20,
+            command=self._on_toggle_debug_log
+        )
+
+        # Ringkas status terbaru (selalu tampil rapi 1 baris)
+        status_strip = ctk.CTkFrame(
+            log_inner,
+            fg_color="#0B0E14",
+            corner_radius=6,
+            border_width=1,
+            border_color="#1F2937",
+            height=28
+        )
+        status_strip.pack(fill=tk.X)
+        status_strip.pack_propagate(False)
+
+        self.lbl_dash_last_activity = ctk.CTkLabel(
+            status_strip,
+            text="Siap dijalankan.",
+            font=("Segoe UI", 10),
+            text_color="#93C5FD",
+            anchor=tk.W
+        )
+        self.lbl_dash_last_activity.pack(fill=tk.X, padx=8, pady=4)
+
+        self.log_box_frame = ctk.CTkFrame(
             log_inner,
             fg_color="#0B0E14",
             corner_radius=8,
             border_width=1,
             border_color="#1F2937"
         )
-        log_box_frame.pack(fill=tk.BOTH, expand=True)
 
         self.txt_log = tk.Text(
-            log_box_frame,
+            self.log_box_frame,
             bg="#0B0E14",
             fg="#93C5FD",
             insertbackground="#3B82F6",
@@ -1875,7 +1963,7 @@ class FarmerGUI(ctk.CTk):
             pady=5
         )
         scrollbar = ctk.CTkScrollbar(
-            log_box_frame,
+            self.log_box_frame,
             orientation="vertical",
             command=self.txt_log.yview,
             fg_color="transparent",
@@ -1888,6 +1976,10 @@ class FarmerGUI(ctk.CTk):
         self.txt_log.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(4, 0), pady=4)
 
         self._configure_log_tags()
+        if self.is_log_expanded:
+            self.btn_clear_log.pack(side=tk.RIGHT, padx=(0, 6))
+            self.chk_debug_log.pack(side=tk.RIGHT, padx=(0, 6))
+            self.log_box_frame.pack(fill=tk.BOTH, expand=True, pady=(5, 0))
 
     def _sync_dashboard_mode_cards(self):
         cur = self.selected_mode.get() if hasattr(self, "selected_mode") else ""
@@ -3503,15 +3595,12 @@ class FarmerGUI(ctk.CTk):
             wraplength=360 if self.is_compact_mode else 620
         ).pack(fill=tk.X, pady=(0, 6))
 
-        self.frame_combo_list = ctk.CTkScrollableFrame(
+        self.frame_combo_list = ctk.CTkFrame(
             self.tab_combo_attack,
             fg_color="#0B0E14",
             corner_radius=8,
             border_width=1,
-            border_color="#1F2937",
-            height=280,
-            scrollbar_button_color="#1F2937",
-            scrollbar_button_hover_color="#374151"
+            border_color="#1F2937"
         )
         self.frame_combo_list.pack(fill=tk.BOTH, expand=True)
 
@@ -3587,15 +3676,12 @@ class FarmerGUI(ctk.CTk):
             wraplength=360 if self.is_compact_mode else 620
         ).pack(fill=tk.X, pady=(0, 6))
 
-        self.frame_buff_list = ctk.CTkScrollableFrame(
+        self.frame_buff_list = ctk.CTkFrame(
             self.tab_combo_buff,
             fg_color="#0B0E14",
             corner_radius=8,
             border_width=1,
-            border_color="#1F2937",
-            height=280,
-            scrollbar_button_color="#1F2937",
-            scrollbar_button_hover_color="#374151"
+            border_color="#1F2937"
         )
         self.frame_buff_list.pack(fill=tk.BOTH, expand=True)
 
@@ -4841,23 +4927,48 @@ class FarmerGUI(ctk.CTk):
             for lbl in self._buff_status_labels:
                 lbl.configure(text="[RESET]", text_color="#9CA3AF")
 
+    def _set_label_if_changed(self, cache_key: Any, widget, text: str, text_color: Optional[str] = None):
+        """Updates a CTkLabel only when its displayed text or color changed."""
+        cache = getattr(self, "_ui_label_cache", None)
+        if cache is None:
+            cache = {}
+            self._ui_label_cache = cache
+        sig = (id(widget), text, text_color)
+        if cache.get(cache_key) == sig:
+            return
+        cache[cache_key] = sig
+        if text_color is not None:
+            widget.configure(text=text, text_color=text_color)
+        else:
+            widget.configure(text=text)
+
     def _update_skill_countdowns(self):
+        is_running = False
+        on_skill_tab = getattr(self, "current_tab", "dashboard") == "skill"
         try:
             is_running = self.bot.skills.is_running
+            if not on_skill_tab and not is_running and getattr(self, "_skill_ui_idle_synced", False):
+                self.after(500, self._update_skill_countdowns)
+                return
+            if not on_skill_tab and is_running:
+                self._skill_ui_idle_synced = False
+                self.after(400, self._update_skill_countdowns)
+                return
+
             now = time.time()
 
             # Target Monster live status indicator
             if hasattr(self, "lbl_target_monster_live"):
                 if not is_running:
-                    self.lbl_target_monster_live.configure(text="[STOPPED]", text_color="#9CA3AF")
+                    self._set_label_if_changed("target_live", self.lbl_target_monster_live, "[STOPPED]", "#9CA3AF")
                 elif hasattr(self, "var_target_monster_enabled") and not self.var_target_monster_enabled.get():
-                    self.lbl_target_monster_live.configure(text="[DETEKSI NONAKTIF]", text_color="#9CA3AF")
+                    self._set_label_if_changed("target_live", self.lbl_target_monster_live, "[DETEKSI NONAKTIF]", "#9CA3AF")
                 else:
                     has_tgt = getattr(self.bot.skills, "has_target", False)
                     if has_tgt:
-                        self.lbl_target_monster_live.configure(text="🎯 [TARGET AKTIF]", text_color="#10B981")
+                        self._set_label_if_changed("target_live", self.lbl_target_monster_live, "🎯 [TARGET AKTIF]", "#10B981")
                     else:
-                        self.lbl_target_monster_live.configure(text="⏸️ [HOLD - MENUNGGU]", text_color="#F59E0B")
+                        self._set_label_if_changed("target_live", self.lbl_target_monster_live, "⏸️ [HOLD - MENUNGGU]", "#F59E0B")
 
             # Hunt keys (E, R, F) countdown updates
             if hasattr(self, "lbl_hunt_e_cd"):
@@ -4867,7 +4978,7 @@ class FarmerGUI(ctk.CTk):
                     ("f", self.var_hunt_f_en, self.var_hunt_f_interval, self.lbl_hunt_f_cd)
                 ]:
                     if not is_running or not en_var.get():
-                        lbl.configure(text="-", text_color="#9CA3AF")
+                        self._set_label_if_changed(("hunt", k), lbl, "-", "#9CA3AF")
                         continue
                     try:
                         iv = float(cd_var.get().strip())
@@ -4875,10 +4986,10 @@ class FarmerGUI(ctk.CTk):
                         iv = 1.0
                     last_t = self.bot.skills.last_hunt_press_times.get(k, 0.0)
                     if last_t <= 0.0:
-                        lbl.configure(text="0.0s", text_color="#F59E0B")
+                        self._set_label_if_changed(("hunt", k), lbl, "0.0s", "#F59E0B")
                     else:
                         rem = max(0.0, iv - (now - last_t))
-                        lbl.configure(text=f"{rem:.1f}s", text_color="#F59E0B" if rem <= 0.3 else "#10B981")
+                        self._set_label_if_changed(("hunt", k), lbl, f"{rem:.1f}s", "#F59E0B" if rem <= 0.3 else "#10B981")
 
             # Timer mode countdown updates
             if hasattr(self, "skill_vars") and self.skill_vars:
@@ -4887,7 +4998,7 @@ class FarmerGUI(ctk.CTk):
                     lbl = widgets["lbl_countdown"]
 
                     if not is_running or not is_enabled:
-                        lbl.configure(text="-", text_color="#9CA3AF")
+                        self._set_label_if_changed(("skill", k), lbl, "-", "#9CA3AF")
                         continue
 
                     try:
@@ -4910,7 +5021,7 @@ class FarmerGUI(ctk.CTk):
                             disp = "0.0s"
                         fg_color = "#F59E0B" if remaining <= 1.0 else "#10B981"
 
-                    lbl.configure(text=disp, text_color=fg_color)
+                    self._set_label_if_changed(("skill", k), lbl, disp, fg_color)
 
             # Smart combo mode live status indicator
             if is_running and hasattr(self, "var_skill_mode") and self.var_skill_mode.get() == "smart_combo":
@@ -4918,7 +5029,7 @@ class FarmerGUI(ctk.CTk):
                 if hasattr(self, "_combo_status_labels"):
                     for idx, lbl in enumerate(self._combo_status_labels):
                         if idx == active_combo_idx:
-                            lbl.configure(text="▶ [RUNNING]", text_color="#60A5FA")
+                            self._set_label_if_changed(("combo", idx), lbl, "▶ [RUNNING]", "#60A5FA")
 
             # Auto Buff live status badges
             if hasattr(self, "_buff_status_labels") and self._buff_status_labels:
@@ -4927,16 +5038,19 @@ class FarmerGUI(ctk.CTk):
                     if idx < len(self._buff_row_vars):
                         b_id = self._buff_row_vars[idx]["id"]
                         if not is_running:
-                            lbl.configure(text="[STOPPED]", text_color="#9CA3AF")
+                            self._set_label_if_changed(("buff", idx), lbl, "[STOPPED]", "#9CA3AF")
                         elif b_id in buff_statuses:
                             is_act = buff_statuses[b_id].get("is_active", False)
                             if is_act:
-                                lbl.configure(text="[AKTIF]", text_color="#10B981")
+                                self._set_label_if_changed(("buff", idx), lbl, "[AKTIF]", "#10B981")
                             else:
-                                lbl.configure(text="[HILANG/RECAST]", text_color="#EF4444")
+                                self._set_label_if_changed(("buff", idx), lbl, "[HILANG/RECAST]", "#EF4444")
+
+            self._skill_ui_idle_synced = not is_running
         except Exception:
             pass
-        self.after(100, self._update_skill_countdowns)
+        delay_ms = 120 if (is_running and on_skill_tab) else 450
+        self.after(delay_ms, self._update_skill_countdowns)
 
     # =========================================================================
     # TAB 8: Auto Pot (HP & TP)
@@ -5478,6 +5592,16 @@ class FarmerGUI(ctk.CTk):
         except ValueError:
             prot_thresh = 30.0
 
+        prot_en = bool(getattr(self, "var_protect_enabled", tk.BooleanVar(value=False)).get())
+        is_dead = bool(getattr(self, "is_character_dead", False))
+        any_running = bool(getattr(self.bot, "is_running", False) or getattr(self.bot.pots, "is_running", False))
+        hp_key = None if hp_pct is None else round(hp_pct, 1)
+        tp_key = None if tp_pct is None else round(tp_pct, 1)
+        sig = (hp_key, tp_key, hp_thresh, tp_thresh, prot_thresh, prot_en, is_dead, any_running)
+        if getattr(self, "_last_pot_ui_sig", None) == sig:
+            return
+        self._last_pot_ui_sig = sig
+
         if hp_pct is not None:
             if hp_pct <= prot_thresh and getattr(self, "var_protect_enabled", tk.BooleanVar(value=False)).get():
                 prot_color = "#EF4444"
@@ -5563,31 +5687,38 @@ class FarmerGUI(ctk.CTk):
                 self.lbl_dash_vitals_status.configure(text="STANDBY", text_color="#9CA3AF", fg_color="#1A2230")
 
     def _update_pot_status(self):
+        is_running = False
         try:
             is_running = self.bot.pots.is_running
             hp_cnt = self.bot.pots.hp_pot_count
             tp_cnt = self.bot.pots.tp_pot_count
+            prot_cnt = getattr(self.bot.pots, "protect_skill_count", 0)
             hp_pct = self.bot.pots.current_hp_pct
             tp_pct = self.bot.pots.current_tp_pct
 
-            if is_running:
-                self.btn_pot_toggle.configure(text="⏹️ Hentikan Auto Pot", fg_color="#EF4444", hover_color="#DC2626", text_color="#FFFFFF")
-                self.lbl_pot_running_status.configure(text="● AUTO POT AKTIF", text_color="#10B981", fg_color="#0D2F26")
-            else:
-                self.btn_pot_toggle.configure(text="▶️ Mulai Auto Pot", fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF")
-                self.lbl_pot_running_status.configure(text="○ NONAKTIF", text_color="#9CA3AF", fg_color="#0E121A")
+            prev_run = getattr(self, "_last_pot_run_sig", None)
+            if prev_run != is_running:
+                self._last_pot_run_sig = is_running
+                if is_running:
+                    self.btn_pot_toggle.configure(text="⏹️ Hentikan Auto Pot", fg_color="#EF4444", hover_color="#DC2626", text_color="#FFFFFF")
+                    self.lbl_pot_running_status.configure(text="● AUTO POT AKTIF", text_color="#10B981", fg_color="#0D2F26")
+                else:
+                    self.btn_pot_toggle.configure(text="▶️ Mulai Auto Pot", fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF")
+                    self.lbl_pot_running_status.configure(text="○ NONAKTIF", text_color="#9CA3AF", fg_color="#0E121A")
 
-            self.lbl_hp_count.configure(text=f"Total Diminum: {hp_cnt}")
-            self.lbl_tp_count.configure(text=f"Total Diminum: {tp_cnt}")
-            if hasattr(self, "lbl_protect_count"):
-                prot_cnt = getattr(self.bot.pots, "protect_skill_count", 0)
-                self.lbl_protect_count.configure(text=f"Total Skill Keluar: {prot_cnt}")
+            cnt_sig = (hp_cnt, tp_cnt, prot_cnt)
+            if getattr(self, "_last_pot_cnt_sig", None) != cnt_sig:
+                self._last_pot_cnt_sig = cnt_sig
+                self.lbl_hp_count.configure(text=f"Total Diminum: {hp_cnt}")
+                self.lbl_tp_count.configure(text=f"Total Diminum: {tp_cnt}")
+                if hasattr(self, "lbl_protect_count"):
+                    self.lbl_protect_count.configure(text=f"Total Skill Keluar: {prot_cnt}")
 
             if is_running and hp_pct is not None and tp_pct is not None:
                 self._update_pot_labels_with_values(hp_pct, tp_pct)
         except Exception:
             pass
-        self.after(300, self._update_pot_status)
+        self.after(300 if is_running else 600, self._update_pot_status)
 
     # =========================================================================
     # TAB 9: Settings - Obsidian Dark
@@ -6021,6 +6152,74 @@ class FarmerGUI(ctk.CTk):
             )
             self.lbl_info_shortcuts.configure(text=info_text)
 
+    @staticmethod
+    def _is_verbose_debug_log(text: str) -> bool:
+        """
+        Separates noisy per-tick/per-slot telemetry from user-facing status events.
+        Safety stops, warnings, errors, summaries, and calibration messages are never hidden.
+        """
+        lower = text.lower()
+        if any(k in lower for k in ["🚨", "⚠️", "error", "gagal", "mati", "peringatan", "penuh", "ditolak", "bahaya", "abort", "timeout"]):
+            return False
+
+        debug_markers = (
+            "[auto skill timer] menekan",
+            "[smart combo] eksekusi",
+            "[auto pot] hp di bawah",
+            "[auto pot] tp di bawah",
+            ": match '",
+            "[auto hunt] slot #",
+            "menekan enter untuk konfirmasi",
+            "terkonfirmasi terjual dalam",
+            "memindahkan slot #",
+            "menarik item storage #",
+            "menjual slot #",
+            "tidak ada popup yang cocok terdeteksi",
+            "target monster kosong / hilang. menahan skill",
+        )
+        return any(m in lower for m in debug_markers)
+
+    def _toggle_activity_log(self):
+        self.is_log_expanded = not getattr(self, "is_log_expanded", False)
+        self.config.set("ui", "show_activity_log", self.is_log_expanded)
+        self.config.save()
+
+        if self.is_log_expanded:
+            self.btn_toggle_log.configure(text="🔼 Tutup Riwayat")
+            self.btn_clear_log.pack(side=tk.RIGHT, padx=(0, 6))
+            self.chk_debug_log.pack(side=tk.RIGHT, padx=(0, 6))
+            self.dash_log_card.pack_configure(fill=tk.BOTH, expand=True)
+            self.log_box_frame.pack(fill=tk.BOTH, expand=True, pady=(5, 0))
+            self._rebuild_log_view()
+        else:
+            self.btn_toggle_log.configure(text="🔽 Lihat Riwayat")
+            self.log_box_frame.pack_forget()
+            self.btn_clear_log.pack_forget()
+            self.chk_debug_log.pack_forget()
+            self.dash_log_card.pack_configure(fill=tk.X, expand=False)
+
+    def _on_toggle_debug_log(self):
+        show_debug = bool(self.var_debug_log.get())
+        self.config.set("ui", "debug_log", show_debug)
+        self.config.save()
+        if getattr(self, "is_log_expanded", False):
+            self._rebuild_log_view()
+
+    def _rebuild_log_view(self):
+        if not hasattr(self, "txt_log") or not self.txt_log.winfo_exists():
+            return
+        show_debug = bool(getattr(self, "var_debug_log", None) and self.var_debug_log.get())
+        try:
+            self.txt_log.delete("1.0", tk.END)
+            for ts, text, tag, is_debug in getattr(self, "_log_history", ()):
+                if is_debug and not show_debug:
+                    continue
+                self.txt_log.insert(tk.END, ts, "ts")
+                self.txt_log.insert(tk.END, text + "\n", tag)
+            self.txt_log.see(tk.END)
+        except Exception:
+            pass
+
     def append_log(self, text: str):
         def _append():
             if not hasattr(self, "txt_log") or not self.txt_log.winfo_exists():
@@ -6029,19 +6228,53 @@ class FarmerGUI(ctk.CTk):
             lower = text.lower()
             if any(k in lower for k in ["🚨", "error", "gagal", "mati", "ditolak", "bahaya", "abort"]):
                 tag = "danger"
+                strip_color = "#EF4444"
             elif any(k in lower for k in ["⚠️", "warning", "peringatan", "perhatian", "timeout"]):
                 tag = "warning"
+                strip_color = "#F59E0B"
             elif any(k in lower for k in ["✓", "berhasil", "sukses", "selesai", "diterima", "terhubung"]):
                 tag = "success"
+                strip_color = "#10B981"
             elif any(k in lower for k in ["⚡", "📍", "🧲", "snap", "zero-in", "re-hook", "kalibrasi"]):
                 tag = "accent"
+                strip_color = "#A78BFA"
             else:
                 tag = "info"
+                strip_color = "#93C5FD"
+
+            is_debug = self._is_verbose_debug_log(text)
+            history = getattr(self, "_log_history", None)
+            if history is not None:
+                history.append((ts, text, tag, is_debug))
+
+            if not is_debug and hasattr(self, "lbl_dash_last_activity") and self.lbl_dash_last_activity.winfo_exists():
+                one_line = " ".join(text.split())
+                max_chars = 52 if getattr(self, "is_compact_mode", False) else 92
+                if len(one_line) > max_chars:
+                    one_line = one_line[:max_chars - 3] + "..."
+                self._set_label_if_changed(
+                    "dash_last_activity",
+                    self.lbl_dash_last_activity,
+                    f"{ts}{one_line}",
+                    strip_color
+                )
+
+            if not getattr(self, "is_log_expanded", False):
+                return
+
+            show_debug = bool(getattr(self, "var_debug_log", None) and self.var_debug_log.get())
+            if is_debug and not show_debug:
+                return
 
             try:
+                was_at_bottom = self.txt_log.yview()[1] >= 0.95
+                line_count = int(float(self.txt_log.index("end-1c")))
+                if line_count > 600:
+                    self.txt_log.delete("1.0", f"{line_count - 599}.0")
                 self.txt_log.insert(tk.END, ts, "ts")
                 self.txt_log.insert(tk.END, text + "\n", tag)
-                self.txt_log.see(tk.END)
+                if was_at_bottom:
+                    self.txt_log.see(tk.END)
             except Exception:
                 pass
         self.after(0, _append)

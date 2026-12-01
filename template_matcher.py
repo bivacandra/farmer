@@ -6,7 +6,7 @@ and confirmation dialog detection using OpenCV and PIL fallbacks.
 
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image
 
 try:
@@ -24,14 +24,54 @@ class TemplateMatcher:
         self.whitelist_dir = self.config.whitelist_dir
         self.blacklist_dir = self.config.blacklist_dir
 
-        # Cache of loaded templates
-        self._cached_templates: Dict[str, Image.Image] = {}
+        # Cache of loaded templates (keyed cleanly with file mtime for auto-invalidation)
+        self._cached_templates: Dict[str, Tuple[Tuple[int, int], Image.Image]] = {}
+        self._cached_cv2: Dict[str, Tuple[Tuple[int, int], Any]] = {}
+        self._cached_whitelist_entries: Dict[Tuple[str, int, int], Tuple[Tuple[int, int], Dict[str, Any]]] = {}
+        self._cached_yellow_pts: Dict[str, Tuple[Tuple[int, int], Any]] = {}
+
+    def _get_file_sig(self, path: Path) -> Optional[Tuple[int, int]]:
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except Exception:
+            return None
+
+    def _get_cached_pil(self, path: Path) -> Optional[Image.Image]:
+        sig = self._get_file_sig(path)
+        if sig is None:
+            return None
+        key = str(path)
+        cached = self._cached_templates.get(key)
+        if cached and cached[0] == sig:
+            return cached[1]
+        img = Image.open(path).convert("RGB")
+        self._cached_templates[key] = (sig, img)
+        return img
+
+    def _get_cached_cv2(self, path: Path):
+        if not HAS_CV2:
+            return None
+        sig = self._get_file_sig(path)
+        if sig is None:
+            return None
+        key = str(path)
+        cached = self._cached_cv2.get(key)
+        if cached and cached[0] == sig:
+            return cached[1]
+        pil_img = self._get_cached_pil(path)
+        if pil_img is None:
+            return None
+        arr = self._pil_to_cv2(pil_img)
+        self._cached_cv2[key] = (sig, arr)
+        return arr
 
     def _pil_to_cv2(self, pil_img: Image.Image):
         """Converts PIL RGB Image to OpenCV BGR numpy array."""
         if not HAS_CV2:
             return None
-        arr = np.array(pil_img.convert("RGB"))
+        rgb = pil_img if pil_img.mode == "RGB" else pil_img.convert("RGB")
+        arr = np.asarray(rgb)
         return cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
 
     def is_slot_empty(self, slot_crop: Image.Image, threshold: float = None) -> bool:
@@ -58,6 +98,19 @@ class TemplateMatcher:
             avg_std = sum(stat.stddev) / 3.0
             return bool(avg_std < threshold)
 
+    @staticmethod
+    def _match_cv2_arrays(hay_cv, need_cv, threshold: float = 0.8) -> Optional[Tuple[int, int, float]]:
+        if hay_cv is None or need_cv is None:
+            return None
+        if need_cv.shape[0] > hay_cv.shape[0] or need_cv.shape[1] > hay_cv.shape[1]:
+            return None
+        res = cv2.matchTemplate(hay_cv, need_cv, cv2.TM_CCOEFF_NORMED)
+        _, max_val, _, max_loc = cv2.minMaxLoc(res)
+        if max_val >= threshold:
+            h, w = need_cv.shape[:2]
+            return max_loc[0] + w // 2, max_loc[1] + h // 2, float(max_val)
+        return None
+
     def match_template_in_image(
         self,
         haystack: Image.Image,
@@ -69,24 +122,7 @@ class TemplateMatcher:
         Returns (center_x, center_y, confidence) or None if below threshold.
         """
         if HAS_CV2:
-            hay_cv = self._pil_to_cv2(haystack)
-            need_cv = self._pil_to_cv2(needle)
-
-            if hay_cv is None or need_cv is None:
-                return None
-
-            if need_cv.shape[0] > hay_cv.shape[0] or need_cv.shape[1] > hay_cv.shape[1]:
-                return None
-
-            res = cv2.matchTemplate(hay_cv, need_cv, cv2.TM_CCOEFF_NORMED)
-            min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(res)
-
-            if max_val >= threshold:
-                h, w = need_cv.shape[:2]
-                center_x = max_loc[0] + w // 2
-                center_y = max_loc[1] + h // 2
-                return center_x, center_y, float(max_val)
-            return None
+            return self._match_cv2_arrays(self._pil_to_cv2(haystack), self._pil_to_cv2(needle), threshold)
         else:
             # PIL sliding difference fallback
             from PIL import ImageChops, ImageStat
@@ -125,18 +161,19 @@ class TemplateMatcher:
 
         # Search in center region of the client window
         search_region = client_img.crop((200, 150, 824, 600))
+        hay_cv = self._pil_to_cv2(search_region) if HAS_CV2 else None
 
-        if ok_btn_path.exists():
-            needle = Image.open(ok_btn_path)
-            res = self.match_template_in_image(search_region, needle, threshold=0.72)
-            if res is not None:
-                return True
-
-        if msg_title_path.exists():
-            needle = Image.open(msg_title_path)
-            res = self.match_template_in_image(search_region, needle, threshold=0.70)
-            if res is not None:
-                return True
+        for path, thresh in ((ok_btn_path, 0.72), (msg_title_path, 0.70)):
+            if not path.exists():
+                continue
+            if HAS_CV2:
+                need_cv = self._get_cached_cv2(path)
+                if self._match_cv2_arrays(hay_cv, need_cv, thresh) is not None:
+                    return True
+            else:
+                needle = self._get_cached_pil(path)
+                if needle and self.match_template_in_image(search_region, needle, threshold=thresh) is not None:
+                    return True
 
         return False
 
@@ -148,8 +185,8 @@ class TemplateMatcher:
         Compatible with 800x600, 1024x768, and any dragged popup positions.
         Returns (center_x, center_y, confidence) or None.
         """
-        # Full client image search to ensure detection in all resolutions (800x600, 1024x768)
         search_region = client_img
+        hay_cv = self._pil_to_cv2(search_region) if HAS_CV2 else None
 
         candidates = [
             self.templates_dir / "popup_respawn_death.png",
@@ -159,11 +196,14 @@ class TemplateMatcher:
         for cand_path in candidates:
             if cand_path.exists():
                 try:
-                    needle = Image.open(cand_path)
-                    res = self.match_template_in_image(search_region, needle, threshold=threshold)
+                    if HAS_CV2:
+                        need_cv = self._get_cached_cv2(cand_path)
+                        res = self._match_cv2_arrays(hay_cv, need_cv, threshold=threshold)
+                    else:
+                        needle = self._get_cached_pil(cand_path)
+                        res = self.match_template_in_image(search_region, needle, threshold=threshold) if needle else None
                     if res is not None:
-                        rx, ry, conf = res
-                        return (rx, ry, conf)
+                        return res
                 except Exception as e:
                     print(f"[TemplateMatcher] Error matching death popup: {e}")
 
@@ -182,14 +222,19 @@ class TemplateMatcher:
 
         # Search region: seluruh layar game Tantra agar popup tetap terdeteksi meski digeser ke mana saja
         search_region = client_img
+        hay_cv = self._pil_to_cv2(search_region) if HAS_CV2 else None
 
         best_match = None
         best_conf = 0.0
 
         for p_file in popup_files:
             try:
-                needle = Image.open(p_file)
-                res = self.match_template_in_image(search_region, needle, threshold=threshold)
+                if HAS_CV2:
+                    need_cv = self._get_cached_cv2(p_file)
+                    res = self._match_cv2_arrays(hay_cv, need_cv, threshold=threshold)
+                else:
+                    needle = self._get_cached_pil(p_file)
+                    res = self.match_template_in_image(search_region, needle, threshold=threshold) if needle else None
                 if res is not None:
                     rx, ry, conf = res
                     if conf > best_conf:
@@ -246,6 +291,47 @@ class TemplateMatcher:
         fidelity *= (0.5 + 0.5 * hist_sim)
         return float(fidelity)
 
+    def _get_whitelist_icon_entry(self, icon_path: Path, sw_in: int, sh_in: int) -> Optional[Dict[str, Any]]:
+        """Returns cached resized & cv2-converted icon variants for fast multi-slot whitelist matching."""
+        sig = self._get_file_sig(icon_path)
+        if sig is None:
+            return None
+        cache_key = (str(icon_path), sw_in, sh_in)
+        cached = self._cached_whitelist_entries.get(cache_key)
+        if cached and cached[0] == sig:
+            return cached[1]
+
+        icon_img = self._get_cached_pil(icon_path)
+        if icon_img is None:
+            return None
+        iw, ih = icon_img.size
+        if iw < 4 or ih < 4:
+            return None
+
+        inner_icon = icon_img.crop((2, 2, max(3, iw - 2), max(3, ih - 2))) if (iw >= 30 and ih >= 30) else icon_img
+        iiw, iih = inner_icon.size
+        icon_exact = inner_icon.resize((sw_in, sh_in), Image.Resampling.BILINEAR)
+
+        entry: Dict[str, Any] = {
+            "inner_icon": inner_icon,
+            "icon_exact": icon_exact,
+        }
+        if HAS_CV2:
+            target_w = max(10, sw_in - 4)
+            target_h = max(10, sh_in - 4)
+            icon_small = inner_icon.resize((target_w, target_h), Image.Resampling.BILINEAR)
+            entry["cv_small"] = self._pil_to_cv2(icon_small)
+            entry["cv_exact"] = self._pil_to_cv2(icon_exact)
+            if iiw >= 10 and iih >= 10:
+                pad = 2
+                icon_needle = inner_icon.crop((pad, pad, max(pad + 4, iiw - pad), max(pad + 4, iih - pad)))
+                entry["cv_needle"] = self._pil_to_cv2(icon_needle)
+            else:
+                entry["cv_needle"] = None
+
+        self._cached_whitelist_entries[cache_key] = (sig, entry)
+        return entry
+
     def match_item_in_whitelist(
         self,
         slot_crop: Image.Image,
@@ -276,60 +362,37 @@ class TemplateMatcher:
         w, h = slot_crop.size
         inner_slot = slot_crop.crop((2, 2, max(3, w - 2), max(3, h - 2))).convert("RGB")
         sw_in, sh_in = inner_slot.size
+        slot_cv = self._pil_to_cv2(inner_slot) if HAS_CV2 else None
 
         for icon_path in whitelist_files:
             icon_name = icon_path.stem
             try:
-                icon_img = Image.open(icon_path).convert("RGB")
-                iw, ih = icon_img.size
-                if iw < 4 or ih < 4:
+                entry = self._get_whitelist_icon_entry(icon_path, sw_in, sh_in)
+                if entry is None:
                     continue
 
-                inner_icon = icon_img.crop((2, 2, max(3, iw - 2), max(3, ih - 2))) if (iw >= 30 and ih >= 30) else icon_img
-                iiw, iih = inner_icon.size
-
-                if HAS_CV2:
-                    slot_cv = self._pil_to_cv2(inner_slot)
+                if HAS_CV2 and slot_cv is not None:
                     scores = []
-
-                    # Scale A: Sliding window (needle smaller by 4px to allow sliding search across jitter)
-                    target_w = max(10, sw_in - 4)
-                    target_h = max(10, sh_in - 4)
-                    icon_small = inner_icon.resize((target_w, target_h), Image.Resampling.BILINEAR)
-                    icon_cv_small = self._pil_to_cv2(icon_small)
-
-                    if slot_cv.shape[0] >= icon_cv_small.shape[0] and slot_cv.shape[1] >= icon_cv_small.shape[1]:
-                        res_slide = cv2.matchTemplate(slot_cv, icon_cv_small, cv2.TM_CCOEFF_NORMED)
-                        _, max_v, _, _ = cv2.minMaxLoc(res_slide)
-                        scores.append(float(max_v))
-
-                    # Scale B: Exact size overlay
-                    icon_exact = inner_icon.resize((sw_in, sh_in), Image.Resampling.BILINEAR)
-                    icon_cv_exact = self._pil_to_cv2(icon_exact)
-                    res_exact = cv2.matchTemplate(slot_cv, icon_cv_exact, cv2.TM_CCOEFF_NORMED)
-                    scores.append(float(res_exact[0][0]))
-
-                    # Scale C: Unresized center needle (preserves 100% original texture & edge sharpness)
-                    if iiw >= 10 and iih >= 10:
-                        pad = 2
-                        icon_needle = inner_icon.crop((pad, pad, max(pad + 4, iiw - pad), max(pad + 4, iih - pad)))
-                        icon_cv_needle = self._pil_to_cv2(icon_needle)
-                        if slot_cv.shape[0] >= icon_cv_needle.shape[0] and slot_cv.shape[1] >= icon_cv_needle.shape[1]:
-                            res_needle = cv2.matchTemplate(slot_cv, icon_cv_needle, cv2.TM_CCOEFF_NORMED)
-                            _, max_v_needle, _, _ = cv2.minMaxLoc(res_needle)
-                            scores.append(float(max_v_needle))
+                    for key in ("cv_small", "cv_exact", "cv_needle"):
+                        need_cv = entry.get(key)
+                        if need_cv is not None and slot_cv.shape[0] >= need_cv.shape[0] and slot_cv.shape[1] >= need_cv.shape[1]:
+                            res = cv2.matchTemplate(slot_cv, need_cv, cv2.TM_CCOEFF_NORMED)
+                            if key == "cv_exact":
+                                scores.append(float(res[0][0]))
+                            else:
+                                _, max_v, _, _ = cv2.minMaxLoc(res)
+                                scores.append(float(max_v))
 
                     structural_score = max(scores) if scores else 0.0
                 else:
                     from PIL import ImageChops, ImageStat
-                    icon_exact = inner_icon.resize(inner_slot.size, Image.Resampling.BILINEAR)
-                    diff = ImageChops.difference(inner_slot, icon_exact)
+                    diff = ImageChops.difference(inner_slot, entry["icon_exact"])
                     stat = ImageStat.Stat(diff)
                     mae = sum(stat.mean) / 3.0
                     structural_score = max(0.0, 1.0 - (mae / 255.0))
 
                 # Weight structural match score with color fidelity (rejects recolored items)
-                color_fidelity = self.calc_color_fidelity(inner_slot, inner_icon)
+                color_fidelity = self.calc_color_fidelity(inner_slot, entry["inner_icon"])
                 score = structural_score * color_fidelity
 
                 if score > best_score:
