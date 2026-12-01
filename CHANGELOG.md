@@ -5,6 +5,22 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.5.8] - 2026-12-01
+
+### ⚡ Performance & UI Responsiveness
+- **Perpindahan Antar Tab Instan (`tkraise` + Differential Sidebar)**:
+  - Mengganti `pack_forget()`/`pack()` pada `select_tab` menjadi tumpukan `grid(row=0, column=0, sticky="nsew")` dengan `frame.tkraise()` agar perpindahan antar tab tidak menghitung ulang layout atau remapping ratusan widget Win32 (`Deteksi Slot`, `Auto Skill`, `Pengaturan`).
+  - Menambahkan guard klik tab yang sama dan hanya memperbarui styling 2 tombol sidebar yang berubah (tab lama & tab tujuan), serta membatasi router scroll hanya untuk tab yang sedang aktif.
+- **Load Dashboard Cepat Pasca-Login (*Staggered Tab Loading*)**:
+  - Setelah login berhasil (`_unlock_app`), aplikasi kini hanya membangun tab **Dashboard** secara sinkron agar Dashboard langsung tampil cepat.
+  - Kedelapan tab lainnya dibangun bertahap (*deferred*) tiap `35ms` di latar belakang UI atau otomatis dibangun seketika saat tab diklik (`_ensure_tab_built`).
+
+### 🛠️ Fixed
+- **Perbaikan Hover Card Shortcut Nyangkut**:
+  - Mengikat event `<Enter>` dan `<Leave>` pada seluruh elemen child card (`sc`, `accent_bar`, `lbl_name`, `hk_badge`) di `_make_shortcut_card` lengkap dengan verifikasi posisi pointer `25ms` serta reset otomatis saat diklik atau berpindah tab.
+
+---
+
 ## [v1.5.7] - 2026-12-01
 
 ### 🛠️ Fixed & UI Smoothness

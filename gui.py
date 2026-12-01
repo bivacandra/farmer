@@ -925,11 +925,31 @@ class FarmerGUI(ctk.CTk):
                         return "break"
                 cur = getattr(cur, "master", None)
 
+            active_tab_frame = None
+            if hasattr(self, "tab_map") and getattr(self, "current_tab", None) in self.tab_map:
+                active_tab_frame = self.tab_map[self.current_tab][0]
+
             managed = set(getattr(self, "_managed_scrollables", ()))
             target_scroll = None
             cur = w
             while cur is not None:
                 if cur in managed and cur.winfo_ismapped():
+                    # Ignore scrollable containers from background (non-raised) stacked tabs
+                    if active_tab_frame is not None and hasattr(self, "content_area"):
+                        anc = cur
+                        under_content = False
+                        under_active = False
+                        while anc is not None:
+                            if anc is active_tab_frame:
+                                under_active = True
+                                break
+                            if anc is self.content_area:
+                                under_content = True
+                                break
+                            anc = getattr(anc, "master", None)
+                        if under_content and not under_active:
+                            cur = getattr(cur, "master", None)
+                            continue
                     target_scroll = cur
                     break
                 cur = getattr(cur, "master", None)
@@ -1355,6 +1375,8 @@ class FarmerGUI(ctk.CTk):
 
         self.content_area = ctk.CTkFrame(self.main_container, fg_color="#0B0E14", corner_radius=0)
         self.content_area.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        self.content_area.grid_rowconfigure(0, weight=1)
+        self.content_area.grid_columnconfigure(0, weight=1)
 
         # Create tab frames inside content_area (all tabs use Obsidian #0B0E14)
         self.tab_dashboard = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
@@ -1379,22 +1401,57 @@ class FarmerGUI(ctk.CTk):
             "settings": (self.tab_settings, "⚙️", "Pengaturan"),
         }
 
-        # Build each tab's contents
-        self._build_dashboard_tab()
-        self._build_area_tab()
-        self._build_inspector_tab()
-        self._build_storage_whitelist_tab()
-        self._build_storage_withdraw_blacklist_tab()
-        self._build_whitelist_tab()
-        self._build_skill_tab()
-        self._build_pot_tab()
-        self._build_settings_tab()
+        self._tab_builders = {
+            "dashboard": self._build_dashboard_tab,
+            "pot": self._build_pot_tab,
+            "skill": self._build_skill_tab,
+            "settings": self._build_settings_tab,
+            "area": self._build_area_tab,
+            "inspector": self._build_inspector_tab,
+            "storage_whitelist": self._build_storage_whitelist_tab,
+            "storage_withdraw_blacklist": self._build_storage_withdraw_blacklist_tab,
+            "whitelist": self._build_whitelist_tab,
+        }
+        self._built_tabs = set()
+        self._shortcut_hover_resetters = []
+
+        # Stack all tabs in one grid cell once so switching uses instant tkraise() without re-layout
+        for frame, _, _ in self.tab_map.values():
+            frame.grid(row=0, column=0, sticky="nsew")
+        self._active_tab_key = None
+
+        # Build ONLY Dashboard immediately so login transition appears instantly (<200ms)
+        self._ensure_tab_built("dashboard")
 
         # Build sidebar buttons
         self._build_sidebar_buttons()
 
         # Default active tab
         self.select_tab("dashboard")
+
+        # Stagger building remaining tabs smoothly while Dashboard is already interactive
+        deferred = [k for k in self._tab_builders.keys() if k != "dashboard"]
+        self.after(35, lambda q=deferred: self._build_next_deferred_tab(q))
+
+    def _ensure_tab_built(self, key: str):
+        if key in getattr(self, "_built_tabs", ()):
+            return
+        builder = getattr(self, "_tab_builders", {}).get(key)
+        if builder is None:
+            return
+        self._built_tabs.add(key)
+        builder()
+
+    def _build_next_deferred_tab(self, queue_keys: List[str]):
+        if not queue_keys or not self.winfo_exists():
+            return
+        next_key = queue_keys.pop(0)
+        try:
+            self._ensure_tab_built(next_key)
+        except Exception:
+            pass
+        if queue_keys:
+            self.after(35, lambda q=queue_keys: self._build_next_deferred_tab(q))
 
     def _build_notebook(self):
         self._build_sidebar_and_content()
@@ -1479,21 +1536,33 @@ class FarmerGUI(ctk.CTk):
     def select_tab(self, key: str):
         if key not in self.tab_map:
             return
+        prev_key = getattr(self, "_active_tab_key", None)
+        if prev_key == key:
+            return
+
+        self._ensure_tab_built(key)
+        if prev_key == "dashboard":
+            for reset_fn in getattr(self, "_shortcut_hover_resetters", ()):
+                try:
+                    reset_fn()
+                except Exception:
+                    pass
+
         self.current_tab = key
+        self._active_tab_key = key
 
-        for k, (frame, _, _) in self.tab_map.items():
-            if k == key:
-                frame.pack(fill=tk.BOTH, expand=True)
-            else:
-                frame.pack_forget()
+        # Raise the pre-gridded tab frame immediately without pack_forget/pack re-layout lag
+        self.tab_map[key][0].tkraise()
 
-        for k, (container, indicator, btn) in self.sidebar_buttons.items():
-            if k == key:
-                indicator.configure(fg_color="#3B82F6")
-                btn.configure(fg_color="#1A2230", text_color="#F3F4F6")
-            else:
-                indicator.configure(fg_color="transparent")
-                btn.configure(fg_color="transparent", text_color="#9CA3AF")
+        if prev_key in self.sidebar_buttons:
+            _, prev_ind, prev_btn = self.sidebar_buttons[prev_key]
+            prev_ind.configure(fg_color="transparent")
+            prev_btn.configure(fg_color="transparent", text_color="#9CA3AF")
+
+        if key in self.sidebar_buttons:
+            _, cur_ind, cur_btn = self.sidebar_buttons[key]
+            cur_ind.configure(fg_color="#3B82F6")
+            cur_btn.configure(fg_color="#1A2230", text_color="#F3F4F6")
 
     def _update_sidebar(self, is_compact: bool):
         if not hasattr(self, "sidebar_frame"):
@@ -1941,10 +2010,10 @@ class FarmerGUI(ctk.CTk):
             )
             hk_badge.pack(side=tk.RIGHT, padx=(4, 8))
 
-            hover_state = {"timer": None, "active": False}
+            hover_state = {"enter_timer": None, "leave_timer": None, "active": False}
+            card_widgets = (sc, accent_bar, lbl_name, hk_badge)
 
             def _apply_hover(entering: bool):
-                hover_state["timer"] = None
                 if hover_state["active"] == entering or not sc.winfo_exists():
                     return
                 hover_state["active"] = entering
@@ -1953,30 +2022,69 @@ class FarmerGUI(ctk.CTk):
                 else:
                     sc.configure(fg_color="#161C28", border_color="#1F2937")
 
-            def on_enter(e):
-                if hover_state["timer"] is not None:
-                    self.after_cancel(hover_state["timer"])
-                # Debounce hover redraw so fast wheel scrolling across cards causes zero repaints
-                hover_state["timer"] = self.after(55, lambda: _apply_hover(True))
-
-            def on_leave(e):
-                if not sc.winfo_exists():
-                    return
-                rx, ry = sc.winfo_rootx(), sc.winfo_rooty()
-                px, py = sc.winfo_pointerx(), sc.winfo_pointery()
-                if rx <= px < (rx + sc.winfo_width()) and ry <= py < (ry + sc.winfo_height()):
-                    return
-                if hover_state["timer"] is not None:
-                    self.after_cancel(hover_state["timer"])
-                    hover_state["timer"] = None
+            def _reset_hover():
+                if hover_state["enter_timer"] is not None:
+                    self.after_cancel(hover_state["enter_timer"])
+                    hover_state["enter_timer"] = None
+                if hover_state["leave_timer"] is not None:
+                    self.after_cancel(hover_state["leave_timer"])
+                    hover_state["leave_timer"] = None
                 _apply_hover(False)
 
+            def _pointer_inside_card() -> bool:
+                if not sc.winfo_exists() or not sc.winfo_ismapped():
+                    return False
+                px, py = sc.winfo_pointerx(), sc.winfo_pointery()
+                rx, ry = sc.winfo_rootx(), sc.winfo_rooty()
+                w, h = sc.winfo_width(), sc.winfo_height()
+                if not (rx <= px < (rx + w) and ry <= py < (ry + h)):
+                    return False
+                try:
+                    under = sc.winfo_containing(px, py)
+                    cur = under
+                    while cur is not None:
+                        if cur is sc:
+                            return True
+                        cur = getattr(cur, "master", None)
+                    return False
+                except Exception:
+                    return False
+
+            def _verify_leave():
+                hover_state["leave_timer"] = None
+                if not _pointer_inside_card():
+                    _apply_hover(False)
+
+            def on_enter(e):
+                if hover_state["leave_timer"] is not None:
+                    self.after_cancel(hover_state["leave_timer"])
+                    hover_state["leave_timer"] = None
+                if hover_state["active"]:
+                    return
+                if hover_state["enter_timer"] is not None:
+                    self.after_cancel(hover_state["enter_timer"])
+                # Debounce hover redraw so fast wheel scrolling across cards causes zero repaints
+                hover_state["enter_timer"] = self.after(45, lambda: (hover_state.__setitem__("enter_timer", None), _apply_hover(True)))
+
+            def on_leave(e):
+                if hover_state["enter_timer"] is not None:
+                    self.after_cancel(hover_state["enter_timer"])
+                    hover_state["enter_timer"] = None
+                if not hover_state["active"]:
+                    return
+                if hover_state["leave_timer"] is not None:
+                    self.after_cancel(hover_state["leave_timer"])
+                # Check shortly after exit across all child widgets so hover never sticks
+                hover_state["leave_timer"] = self.after(25, _verify_leave)
+
             def on_click(e):
+                _reset_hover()
                 self.run_specific_task(task_name)
 
-            sc.bind("<Enter>", on_enter)
-            sc.bind("<Leave>", on_leave)
-            for w in (sc, accent_bar, lbl_name, hk_badge):
+            self._shortcut_hover_resetters.append(_reset_hover)
+            for w in card_widgets:
+                w.bind("<Enter>", on_enter)
+                w.bind("<Leave>", on_leave)
                 w.bind("<Button-1>", on_click)
 
             return hk_badge
@@ -5723,6 +5831,8 @@ class FarmerGUI(ctk.CTk):
             messagebox.showerror("Error", f"Gagal menerapkan koordinat manual: {e}")
 
     def _sync_pot_ui_from_config(self):
+        if not hasattr(self, "lbl_hp_coords"):
+            return
         pot_cfg = self.config.get("auto_pot", DEFAULT_POT_CONFIG)
         hp_box = pot_cfg.get("hp", {}).get("box", {"x": 4, "y": 54, "w": 214, "h": 14})
         tp_box = pot_cfg.get("tp", {}).get("box", {"x": 4, "y": 69, "w": 214, "h": 14})
@@ -5857,23 +5967,25 @@ class FarmerGUI(ctk.CTk):
             hp_pct = self.bot.pots.current_hp_pct
             tp_pct = self.bot.pots.current_tp_pct
 
-            prev_run = getattr(self, "_last_pot_run_sig", None)
-            if prev_run != is_running:
-                self._last_pot_run_sig = is_running
-                if is_running:
-                    self.btn_pot_toggle.configure(text="⏹️ Hentikan Auto Pot", fg_color="#EF4444", hover_color="#DC2626", text_color="#FFFFFF")
-                    self.lbl_pot_running_status.configure(text="● AUTO POT AKTIF", text_color="#10B981", fg_color="#0D2F26")
-                else:
-                    self.btn_pot_toggle.configure(text="▶️ Mulai Auto Pot", fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF")
-                    self.lbl_pot_running_status.configure(text="○ NONAKTIF", text_color="#9CA3AF", fg_color="#0E121A")
+            if hasattr(self, "btn_pot_toggle") and hasattr(self, "lbl_pot_running_status"):
+                prev_run = getattr(self, "_last_pot_run_sig", None)
+                if prev_run != is_running:
+                    self._last_pot_run_sig = is_running
+                    if is_running:
+                        self.btn_pot_toggle.configure(text="⏹️ Hentikan Auto Pot", fg_color="#EF4444", hover_color="#DC2626", text_color="#FFFFFF")
+                        self.lbl_pot_running_status.configure(text="● AUTO POT AKTIF", text_color="#10B981", fg_color="#0D2F26")
+                    else:
+                        self.btn_pot_toggle.configure(text="▶️ Mulai Auto Pot", fg_color="#3B82F6", hover_color="#2563EB", text_color="#FFFFFF")
+                        self.lbl_pot_running_status.configure(text="○ NONAKTIF", text_color="#9CA3AF", fg_color="#0E121A")
 
-            cnt_sig = (hp_cnt, tp_cnt, prot_cnt)
-            if getattr(self, "_last_pot_cnt_sig", None) != cnt_sig:
-                self._last_pot_cnt_sig = cnt_sig
-                self.lbl_hp_count.configure(text=f"Total Diminum: {hp_cnt}")
-                self.lbl_tp_count.configure(text=f"Total Diminum: {tp_cnt}")
-                if hasattr(self, "lbl_protect_count"):
-                    self.lbl_protect_count.configure(text=f"Total Skill Keluar: {prot_cnt}")
+            if hasattr(self, "lbl_hp_count") and hasattr(self, "lbl_tp_count"):
+                cnt_sig = (hp_cnt, tp_cnt, prot_cnt)
+                if getattr(self, "_last_pot_cnt_sig", None) != cnt_sig:
+                    self._last_pot_cnt_sig = cnt_sig
+                    self.lbl_hp_count.configure(text=f"Total Diminum: {hp_cnt}")
+                    self.lbl_tp_count.configure(text=f"Total Diminum: {tp_cnt}")
+                    if hasattr(self, "lbl_protect_count"):
+                        self.lbl_protect_count.configure(text=f"Total Skill Keluar: {prot_cnt}")
 
             if is_running and hp_pct is not None and tp_pct is not None:
                 self._update_pot_labels_with_values(hp_pct, tp_pct)
