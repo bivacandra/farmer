@@ -23,7 +23,13 @@ try:
 except Exception:
     pass
 
+try:
+    added_files += collect_data_files('certifi')
+except Exception:
+    pass
+
 hidden_imports = [
+    'certifi',
     'customtkinter',
     'cv2',
     'numpy',

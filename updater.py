@@ -21,12 +21,49 @@ LATEST_RELEASE_WEB = f"https://github.com/{GITHUB_REPO}/releases/latest"
 
 
 def _build_ssl_context() -> ssl.SSLContext:
-    """Builds an SSL context using certifi CA bundle when available (PyInstaller safety)."""
+    """Builds a verified SSL context combining certifi CA bundle and Windows cert stores."""
+    ca_file = None
     try:
         import certifi
-        return ssl.create_default_context(cafile=certifi.where())
+        ca_path = certifi.where()
+        if ca_path and os.path.exists(ca_path):
+            ca_file = ca_path
     except Exception:
-        return ssl.create_default_context()
+        pass
+
+    if not ca_file and getattr(sys, "frozen", False):
+        base_dir = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+        for candidate in (
+            base_dir / "certifi" / "cacert.pem",
+            base_dir / "_internal" / "certifi" / "cacert.pem",
+        ):
+            if candidate.exists():
+                ca_file = str(candidate)
+                break
+
+    ctx = ssl.create_default_context(cafile=ca_file) if ca_file else ssl.create_default_context()
+
+    # Also load Windows system ROOT & CA certificates (fixes antivirus/ISP proxy/local issuer errors)
+    if sys.platform == "win32" and hasattr(ssl, "enum_certificates"):
+        pem_chunks = []
+        for store_name in ("ROOT", "CA"):
+            try:
+                for cert_bytes, encoding, trust in ssl.enum_certificates(store_name):
+                    if encoding == "x509_asn" and (trust is True or bool(trust)):
+                        pem_chunks.append(ssl.DER_cert_to_PEM_cert(cert_bytes))
+            except Exception:
+                pass
+        if pem_chunks:
+            try:
+                ctx.load_verify_locations(cadata="\n".join(pem_chunks))
+            except Exception:
+                for pem in pem_chunks:
+                    try:
+                        ctx.load_verify_locations(cadata=pem)
+                    except Exception:
+                        pass
+
+    return ctx
 
 
 def parse_version(ver_str: str) -> Tuple[int, ...]:

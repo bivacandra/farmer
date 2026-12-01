@@ -6480,8 +6480,9 @@ class FarmerGUI(ctk.CTk):
                     tot_mb = total / (1024 * 1024)
 
                     def update_ui():
-                        pbar.set(max(0.0, min(1.0, pct / 100.0)))
-                        lbl_status.configure(text=f"{dl_mb:.1f} MB / {tot_mb:.1f} MB ({pct}%)")
+                        if dlg.winfo_exists():
+                            pbar.set(max(0.0, min(1.0, pct / 100.0)))
+                            lbl_status.configure(text=f"{dl_mb:.1f} MB / {tot_mb:.1f} MB ({pct}%)")
 
                     dlg.after(0, update_ui)
 
@@ -6492,9 +6493,10 @@ class FarmerGUI(ctk.CTk):
                     return
 
                 def on_done():
-                    lbl_status.configure(text="✓ Unduhan selesai! Menerapkan pembaruan & restart...", text_color="#10B981")
-                    btn_cancel.configure(state="disabled")
-                    dlg.after(600, lambda: apply_update_and_restart(new_file))
+                    if dlg.winfo_exists():
+                        lbl_status.configure(text="✓ Unduhan selesai! Menerapkan pembaruan & restart...", text_color="#10B981")
+                        btn_cancel.configure(state="disabled")
+                        dlg.after(600, lambda: apply_update_and_restart(new_file))
 
                 dlg.after(0, on_done)
             except InterruptedError:
