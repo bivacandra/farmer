@@ -5,6 +5,17 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.5.11] - 2026-12-02
+
+### 🐛 Fixed
+- **Perbaikan Auto-Updater (Install & Auto-Relaunch di Windows)**:
+  - Mengganti flag `DETACHED_PROCESS | CREATE_NO_WINDOW` pada eksekusi `updater.bat` dengan `CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP` agar installer Inno Setup (`TantraFarmer-Setup_update.exe`) dan relaunch `TantraFarmer.exe` berjalan di sesi desktop Windows yang aktif (tidak tertutup diam-diam tanpa mengganti file).
+  - Menjalankan installer menggunakan `start "" /wait ... /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=...` agar `updater.bat` benar-benar menunggu proses instalasi selesai sebelum membuka ulang `TantraFarmer.exe`, lengkap dengan backup sementara `config.json` dan pencatatan diagnosa di `updater.log`.
+- **Dialog Konfirmasi Sebelum Unduh & Restart Update**:
+  - Mengubah tombol **🔄 Cek Update** di pengaturan (`auto_apply=False`) serta tombol awan update di header (`_start_cloud_update`) agar menampilkan dialog konfirmasi **Unduh & Restart** atau **Cancel** terlebih dahulu sebelum menghentikan makro dan mengunduh pembaruan.
+
+---
+
 ## [v1.5.10] - 2026-12-02
 
 ### 🟢 Added & Improved

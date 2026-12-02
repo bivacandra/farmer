@@ -265,8 +265,8 @@ def apply_update_and_restart(update_file: Path) -> None:
     """
     Replaces the current application with the new version and restarts cleanly.
     - If update_file is an Inno Setup installer (TantraFarmer-Setup_update.exe),
-      it executes the installer silently with /SILENT /CLOSEAPPLICATIONS,
-      allowing Inno Setup to seamlessly overwrite all files/modules and relaunch.
+      it executes the installer silently via 'start /wait' targeting the current app folder,
+      then launches the updated TantraFarmer.exe on the user's desktop.
     - If update_file is a standalone TantraFarmer.exe, it swaps the executable.
     """
     if getattr(sys, "frozen", False):
@@ -277,57 +277,79 @@ def apply_update_and_restart(update_file: Path) -> None:
 
     update_abs = update_file.resolve()
     target_abs = target_exe.resolve()
+    target_dir = target_abs.parent
     bat_file = update_file.parent / "updater.bat"
+    log_file = update_file.parent / "updater.log"
     is_installer = "setup" in update_file.name.lower()
 
     if is_installer:
-        # Inno Setup silent install and restart with double backup protection for config.json
+        # Inno Setup silent install with explicit wait, updater.log diagnostics, and config.json backup
         bat_content = f"""@echo off
+chcp 65001 > nul
 setlocal
+title Tantra Farmer Auto-Updater
+echo [%date% %time%] Memulai pembaruan Tantra Farmer Macro... > "{str(log_file)}"
 echo Menyiapkan instalasi pembaruan Tantra Farmer Macro...
-ping 127.0.0.1 -n 2 > nul
+echo Target folder: "{str(target_dir)}"
 
-:: Tutup proses makro lama agar file tidak terkunci
+:: Tunggu proses aplikasi lama benar-benar keluar dan melepas lock file
+timeout /t 2 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 3 > nul
 taskkill /f /im "{target_abs.name}" > nul 2>&1
-ping 127.0.0.1 -n 2 > nul
+timeout /t 1 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 2 > nul
 
 :: Cadangkan file config.json milik user sebagai proteksi ekstra
-if exist "{str(target_abs.parent)}\\config.json" (
-    copy /y "{str(target_abs.parent)}\\config.json" "{str(target_abs.parent)}\\config.json.bak" > nul 2>&1
+if exist "{str(target_dir)}\\config.json" (
+    copy /y "{str(target_dir)}\\config.json" "{str(target_dir)}\\config.json.bak" > nul 2>&1
 )
 
-:: Jalankan Inno Setup Installer secara silent
-echo Memasang pembaruan versi terbaru...
-"{str(update_abs)}" /SILENT /SP- /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS /DIR="{str(target_abs.parent)}"
+:: Jalankan Inno Setup Installer dan WAJIB tunggu hingga selesai
+echo Memasang pembaruan versi terbaru, mohon tunggu...
+echo [%date% %time%] Menjalankan installer: "{str(update_abs)}" >> "{str(log_file)}"
+start "" /wait "{str(update_abs)}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR="{str(target_dir)}"
+set INSTALL_ERR=%errorlevel%
+echo [%date% %time%] Installer selesai dengan exit code: %INSTALL_ERR% >> "{str(log_file)}"
 
 :: Pulihkan config.json milik user jika installer sempat meresetnya
-if exist "{str(target_abs.parent)}\\config.json.bak" (
-    copy /y "{str(target_abs.parent)}\\config.json.bak" "{str(target_abs.parent)}\\config.json" > nul 2>&1
-    del /f /q "{str(target_abs.parent)}\\config.json.bak" > nul 2>&1
+if exist "{str(target_dir)}\\config.json.bak" (
+    copy /y "{str(target_dir)}\\config.json.bak" "{str(target_dir)}\\config.json" > nul 2>&1
+    del /f /q "{str(target_dir)}\\config.json.bak" > nul 2>&1
 )
 
-:: Jika installer selesai, pastikan aplikasi terbuka
-ping 127.0.0.1 -n 3 > nul
-tasklist /fi "imagename eq {target_abs.name}" 2>nul | find /i "{target_abs.name}" >nul
-if %errorlevel% neq 0 (
-    if exist "{str(target_abs)}" start "" /D "{str(target_abs.parent)}" "{str(target_abs)}"
+if %INSTALL_ERR% neq 0 (
+    echo [PERINGATAN] Installer keluar dengan kode %INSTALL_ERR%. Lihat log di: "{str(log_file)}"
+    timeout /t 4 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 5 > nul
+) else (
+    del /f /q "{str(update_abs)}" > nul 2>&1
 )
 
-:: Hapus installer sementara dan file batch ini
-del /f /q "{str(update_abs)}" > nul 2>&1
-del "%~f0"
+:: Jalankan kembali aplikasi versi terbaru dengan working directory yang tepat
+timeout /t 1 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 2 > nul
+if exist "{str(target_abs)}" (
+    echo [%date% %time%] Meluncurkan ulang: "{str(target_abs)}" >> "{str(log_file)}"
+    echo Membuka kembali Tantra Farmer Macro...
+    start "" /D "{str(target_dir)}" "{str(target_abs)}"
+) else (
+    echo [%date% %time%] File executable tidak ditemukan setelah install: "{str(target_abs)}" >> "{str(log_file)}"
+    echo Gagal menemukan "{str(target_abs)}" setelah update!
+    timeout /t 5 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 6 > nul
+)
+
+(goto) 2>nul & del "%~f0"
 exit
 """
     else:
         # Standalone binary swap
         bat_content = f"""@echo off
+chcp 65001 > nul
 setlocal
+title Tantra Farmer Auto-Updater
+echo [%date% %time%] Memulai swap binary... > "{str(log_file)}"
 echo Menyiapkan pembaruan Tantra Farmer Macro...
-ping 127.0.0.1 -n 2 > nul
+timeout /t 2 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 3 > nul
 
 :: Tutup proses makro lama jika masih aktif
 taskkill /f /im "{target_abs.name}" > nul 2>&1
-ping 127.0.0.1 -n 2 > nul
+timeout /t 1 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 2 > nul
 
 set RETRIES=0
 :RETRY
@@ -335,29 +357,32 @@ set /a RETRIES+=1
 move /y "{str(update_abs)}" "{str(target_abs)}" > nul 2>&1
 if exist "{str(update_abs)}" (
     if %RETRIES% geq 10 goto FAILED
-    ping 127.0.0.1 -n 2 > nul
+    timeout /t 1 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 2 > nul
     goto RETRY
 )
 
 :LAUNCH
-start "" /D "{str(target_abs.parent)}" "{str(target_abs)}"
-del "%~f0"
+echo [%date% %time%] Meluncurkan ulang: "{str(target_abs)}" >> "{str(log_file)}"
+start "" /D "{str(target_dir)}" "{str(target_abs)}"
+(goto) 2>nul & del "%~f0"
 exit
 
 :FAILED
+echo [%date% %time%] Gagal memindahkan update file >> "{str(log_file)}"
 echo Update gagal memindahkan file. Silakan timpa file TantraFarmer.exe secara manual.
-ping 127.0.0.1 -n 4 > nul
-del "%~f0"
+timeout /t 5 /nobreak > nul 2>&1 || ping 127.0.0.1 -n 6 > nul
+(goto) 2>nul & del "%~f0"
 exit
 """
 
     try:
-        with open(bat_file, "w", encoding="ascii") as f:
+        with open(bat_file, "w", encoding="utf-8") as f:
             f.write(bat_content)
 
         if sys.platform == "win32":
-            # DETACHED_PROCESS = 0x00000008, CREATE_NO_WINDOW = 0x08000000
-            flags = 0x00000008 | 0x08000000
+            # Use CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP (never combine DETACHED_PROCESS + CREATE_NO_WINDOW)
+            # so Inno Setup / UAC and relaunched GUI app run cleanly in the active Windows desktop session.
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
             subprocess.Popen(
                 ["cmd.exe", "/c", str(bat_file.resolve())],
                 cwd=str(update_file.parent.resolve()),
@@ -371,7 +396,7 @@ exit
                 cwd=str(update_file.parent.resolve())
             )
 
-        # Terminate current app cleanly
+        # Terminate current app cleanly so files can be overwritten
         os._exit(0)
     except Exception as e:
         print(f"[Updater] Gagal menjalankan skrip pembaruan: {e}")

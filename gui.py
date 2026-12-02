@@ -6328,7 +6328,7 @@ class FarmerGUI(ctk.CTk):
             variant="warning", height=30, font_size=10
         ).pack(side=tk.LEFT, padx=(0, 6))
         self._make_obsidian_btn(
-            btn_info_row, "🔄 Cek Update", command=lambda: self._check_update_in_background(silent=False, auto_apply=True),
+            btn_info_row, "🔄 Cek Update", command=lambda: self._check_update_in_background(silent=False, auto_apply=False),
             variant="success", height=30, font_size=10
         ).pack(side=tk.LEFT, padx=(0, 6))
         self._make_obsidian_btn(
@@ -7257,28 +7257,21 @@ class FarmerGUI(ctk.CTk):
             self.prompt_update(update_info)
 
     def _start_cloud_update(self, update_info: dict):
-        """Directly downloads update, closes app, installs silently, and auto-relaunches."""
+        """Prompts confirmation, then downloads update, closes app, installs silently, and auto-relaunches."""
         if getattr(self, "_is_updating_now", False):
             return
-        latest = update_info.get("latest_version", "")
-        if getattr(getattr(self, "bot", None), "is_running", False):
-            if not messagebox.askyesno(
-                "Makro Sedang Berjalan",
-                f"Makro sedang aktif. Hentikan makro lalu langsung unduh, update ke {latest}, dan restart otomatis sekarang?"
-            ):
-                return
-            self.stop_macro()
-
-        self.show_toast(f"☁️ Mengunduh update {latest} & siap restart otomatis...", level="info")
-        self.start_download_update(update_info)
+        self.prompt_update(update_info)
 
     def prompt_update(self, update_info: dict):
+        if getattr(self, "_is_updating_now", False):
+            return
         latest = update_info.get("latest_version", "")
         size_mb = update_info.get("asset_size", 0) / (1024 * 1024)
         notes = update_info.get("release_notes", "").strip()
         if len(notes) > 220:
             notes = notes[:217] + "..."
 
+        is_running = bool(getattr(getattr(self, "bot", None), "is_running", False))
         msg = (
             f"Versi Baru Tersedia: {latest}\n"
             f"Versi Anda Saat Ini: {APP_VERSION}\n"
@@ -7286,10 +7279,18 @@ class FarmerGUI(ctk.CTk):
         )
         if notes:
             msg += f"Catatan Rilis:\n{notes}\n\n"
-        msg += "Apakah Anda ingin memperbarui secara otomatis sekarang?\n(Pengaturan & Ikon kalibrasi Anda tetap aman)."
+        if is_running:
+            msg += "⚠️ Makro sedang berjalan dan akan dihentikan otomatis.\n"
+        msg += (
+            "Apakah Anda ingin mengunduh pembaruan & me-restart aplikasi sekarang?\n"
+            "(Klik YES untuk Unduh & Restart, atau NO/Cancel untuk membatalkan. Pengaturan & kalibrasi Anda tetap aman)."
+        )
 
         ans = messagebox.askyesno("Pembaruan Tersedia", msg)
         if ans:
+            if getattr(getattr(self, "bot", None), "is_running", False):
+                self.stop_macro()
+            self.show_toast(f"☁️ Mengunduh update {latest} & siap restart otomatis...", level="info")
             self.start_download_update(update_info)
 
     def start_download_update(self, update_info: dict):
