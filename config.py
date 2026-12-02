@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "v1.5.9"
+APP_VERSION = "v1.5.10"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "ui": {
@@ -90,7 +90,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "stop": "f12",
         "storage_to_inv": "f9",
         "inv_to_merchant": "f10",
-        "dismiss_popup": "f8",
+        "inv_to_storage": "f8",
         "auto_loop": "f7"
     },
     "auto_nav": {

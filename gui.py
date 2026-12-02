@@ -1962,7 +1962,7 @@ class FarmerGUI(ctk.CTk):
 
         s2i_hk = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
         i2n_hk = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
-        pop_hk = self.config.get("hotkeys", "dismiss_popup", "f8").upper()
+        i2s_hk = self.config.get("hotkeys", "inv_to_storage", "f8").upper()
         loop_hk = self.config.get("hotkeys", "auto_loop", "f7").upper()
 
         def _make_shortcut_card(row_idx, col_idx, label_text, hk_str, accent_color, task_name):
@@ -2087,7 +2087,7 @@ class FarmerGUI(ctk.CTk):
         self.lbl_quick_loop_hk = _make_shortcut_card(0, 0, "Auto Loop", loop_hk, "#10B981", "auto_storage_merchant_loop")
         self.lbl_quick_s2i_hk = _make_shortcut_card(0, 1, "Tarik Storage", s2i_hk, "#3B82F6", "storage_to_inv")
         self.lbl_quick_i2n_hk = _make_shortcut_card(1, 0, "Jual ke NPC", i2n_hk, "#8B5CF6", "inv_to_merchant")
-        self.lbl_quick_popup_hk = _make_shortcut_card(1, 1, "Tutup Popup", pop_hk, "#F59E0B", "dismiss_popup")
+        self.lbl_quick_i2s_hk = _make_shortcut_card(1, 1, "Simpan Gudang", i2s_hk, "#F59E0B", "inv_to_storage")
 
         # ---------------------------------------------------------------------
         # 5. AKTIVITAS & RIWAYAT (Ringkas 1-Baris, Bisa Dibuka Jika Perlu)
@@ -6172,7 +6172,7 @@ class FarmerGUI(ctk.CTk):
             ("Auto Tarik & Jual Loop:", "auto_loop", "f7"),
             ("Storage ➔ Tas:", "storage_to_inv", "f9"),
             ("Tas ➔ NPC Merchant:", "inv_to_merchant", "f10"),
-            ("Tutup Popup Storage:", "dismiss_popup", "f8"),
+            ("Tas ➔ Gudang (Simpan):", "inv_to_storage", "f8"),
         ]
 
         self.hk_entries = {}
@@ -6297,7 +6297,7 @@ class FarmerGUI(ctk.CTk):
         stop_k = self.config.get("hotkeys", "stop", "f12").upper()
         s2i_k = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
         i2n_k = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
-        pop_k = self.config.get("hotkeys", "dismiss_popup", "f8").upper()
+        i2s_k = self.config.get("hotkeys", "inv_to_storage", "f8").upper()
 
         info_text = (
             f"TantraFarmer Macro Versi: {APP_VERSION}\n"
@@ -6307,7 +6307,7 @@ class FarmerGUI(ctk.CTk):
             f"  • [{stop_k}] : Hentikan / Stop Macro\n"
             f"  • [{s2i_k}]  : Tarik Storage -> Tas\n"
             f"  • [{i2n_k}] : Jual Tas -> NPC Merchant\n"
-            f"  • [{pop_k}]  : Tutup Popup Modal Storage"
+            f"  • [{i2s_k}]  : Simpan Tas -> Gudang"
         )
         self.lbl_info_shortcuts = ctk.CTkLabel(
             info_inner,
@@ -6324,7 +6324,7 @@ class FarmerGUI(ctk.CTk):
         btn_info_row.pack(fill=tk.X, pady=(8, 0))
 
         self._make_obsidian_btn(
-            btn_info_row, f"🛡️ Tes Popup [{pop_k}]", command=lambda: self.run_specific_task("dismiss_popup"),
+            btn_info_row, "🛡️ Tes Popup", command=lambda: self.run_specific_task("dismiss_popup"),
             variant="warning", height=30, font_size=10
         ).pack(side=tk.LEFT, padx=(0, 6))
         self._make_obsidian_btn(
@@ -6449,7 +6449,7 @@ class FarmerGUI(ctk.CTk):
                 abort_hk = self.config.get("hotkeys", "emergency_abort", None)
                 s2i_hk = self.config.get("hotkeys", "storage_to_inv", "f9")
                 i2n_hk = self.config.get("hotkeys", "inv_to_merchant", "f10")
-                pop_hk = self.config.get("hotkeys", "dismiss_popup", "f8")
+                i2s_hk = self.config.get("hotkeys", "inv_to_storage", "f8")
                 loop_hk = self.config.get("hotkeys", "auto_loop", "f7")
 
                 if start_hk:
@@ -6464,8 +6464,8 @@ class FarmerGUI(ctk.CTk):
                     keyboard.add_hotkey(s2i_hk, lambda: self.after(0, self.run_specific_task, "storage_to_inv"))
                 if i2n_hk:
                     keyboard.add_hotkey(i2n_hk, lambda: self.after(0, self.run_specific_task, "inv_to_merchant"))
-                if pop_hk:
-                    keyboard.add_hotkey(pop_hk, lambda: self.after(0, self.run_specific_task, "dismiss_popup"))
+                if i2s_hk:
+                    keyboard.add_hotkey(i2s_hk, lambda: self.after(0, self.run_specific_task, "inv_to_storage"))
                 if loop_hk:
                     keyboard.add_hotkey(loop_hk, lambda: self.after(0, self.run_specific_task, "auto_storage_merchant_loop"))
 
@@ -6477,7 +6477,7 @@ class FarmerGUI(ctk.CTk):
                 if verbose:
                     self.append_log(
                         f"Global Hotkeys aktif: {start_hk.upper()} (Start), {pause_hk.upper()} (Jeda), {stop_hk.upper()} (Stop), "
-                        f"{loop_hk.upper()} (Auto Loop), {s2i_hk.upper()} (Storage->Tas), {i2n_hk.upper()} (Tas->NPC), {pop_hk.upper()} (Tutup Popup)."
+                        f"{loop_hk.upper()} (Auto Loop), {s2i_hk.upper()} (Storage->Tas), {i2n_hk.upper()} (Tas->NPC), {i2s_hk.upper()} (Tas->Gudang)."
                     )
                 self._update_hotkey_labels()
             except Exception as e:
@@ -6490,7 +6490,7 @@ class FarmerGUI(ctk.CTk):
         stop_hk = self.config.get("hotkeys", "stop", "f12").upper()
         s2i_hk = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
         i2n_hk = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
-        pop_hk = self.config.get("hotkeys", "dismiss_popup", "f8").upper()
+        i2s_hk = self.config.get("hotkeys", "inv_to_storage", "f8").upper()
         loop_hk = self.config.get("hotkeys", "auto_loop", "f7").upper()
 
         if hasattr(self, "status_badge") and not getattr(self, "is_character_dead", False) and not self.bot.is_running:
@@ -6507,8 +6507,8 @@ class FarmerGUI(ctk.CTk):
             self.lbl_quick_s2i_hk.configure(text=f"[{s2i_hk}]")
         if hasattr(self, "lbl_quick_i2n_hk"):
             self.lbl_quick_i2n_hk.configure(text=f"[{i2n_hk}]")
-        if hasattr(self, "lbl_quick_popup_hk"):
-            self.lbl_quick_popup_hk.configure(text=f"[{pop_hk}]")
+        if hasattr(self, "lbl_quick_i2s_hk"):
+            self.lbl_quick_i2s_hk.configure(text=f"[{i2s_hk}]")
         if hasattr(self, "lbl_info_shortcuts"):
             info_text = (
                 f"TantraFarmer Macro Versi: {APP_VERSION}\n"
@@ -6518,7 +6518,7 @@ class FarmerGUI(ctk.CTk):
                 f"  • [{stop_hk}] : Hentikan / Stop Macro\n"
                 f"  • [{s2i_hk}]  : Tarik Storage -> Tas\n"
                 f"  • [{i2n_hk}] : Jual Tas -> NPC Merchant\n"
-                f"  • [{pop_hk}]  : Tutup Popup Modal Storage"
+                f"  • [{i2s_hk}]  : Simpan Tas -> Gudang"
             )
             self.lbl_info_shortcuts.configure(text=info_text)
 

@@ -34,6 +34,10 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller
 
+      - name: Generate Default Config for Build
+        run: |
+          python -c "from config import Config; Config('config.json').save()"
+
       - name: Build Executable with PyInstaller
         run: |
           pyinstaller --clean tantra_farmer.spec

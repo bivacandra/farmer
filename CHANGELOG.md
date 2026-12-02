@@ -5,6 +5,20 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.5.10] - 2026-12-02
+
+### 🟢 Added & Improved
+- **Shortcut Aksi Langsung `Simpan Gudang` (`Tas ➔ Gudang`, Resolve #32)**:
+  - Menggantikan kartu shortcut `Tutup Popup` di Dashboard dengan **`Simpan Gudang`** (`inv_to_storage`) agar pengguna dapat langsung memindahkan item tas ke gudang tanpa memilih mode dan menekan Mulai.
+  - Mengalihkan hotkey default `F8` ke `inv_to_storage` (dapat diubah di sub-tab *Kecepatan & Shortcut* sebagai `Tas ➔ Gudang (Simpan)`), serta melepas hotkey global `dismiss_popup` agar tidak bentrok pada konfigurasi lama (tombol `🛡️ Tes Popup` tetap tersedia di tab Profil).
+
+### 🔧 Chores & Build
+- **Perapian `.gitignore` & Auto-Generate Default Config di CI**:
+  - Menambahkan aturan ignore untuk `build/`, `dist/`, `*.log`, `*.bak`, `TantraFarmer_Profile_*.zip`, dan `assets/skills/buff_*.png`, serta melepas tracking file runtime lokal (`config.json` & `Notice_2.png`) dari Git agar perubahan lokal tidak mengganggu status repo.
+  - Menambahkan pembuatan `config.json` default otomatis di workflow `release.yml` sebelum PyInstaller & Inno Setup dijalankan.
+
+---
+
 ## [v1.5.9] - 2026-12-01
 
 ### ⚡ Performance & Startup Smoothness

@@ -3,8 +3,20 @@ __pycache__/
 .vscode/
 .idea/
 
+# Build outputs & logs
+build/
+dist/
+*.log
+*.bak
+TantraFarmer_Profile_*.zip
+
 # Root sample screenshots
 /*.png
 
-# User captured skills
+# User captured skills & buffs
 assets/skills/skill_*.png
+assets/skills/buff_*.png
+
+# Local config & user popup templates
+assets/storage_popups/Notice_2.png
+config.json
