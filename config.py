@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "v1.6.0"
+APP_VERSION = "v1.7.0"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "ui": {
@@ -209,6 +209,28 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "vendor_btn_y": 0,
         "item_order": [],
         "items": {}
+    },
+    "durability_guard": {
+        "enabled": False,
+        "check_interval_sec": 60.0,
+        "threshold": 5,
+        "repair_key": "8",
+        "inventory_key": "i",
+        "weapon_x": 0,
+        "weapon_y": 0,
+        "tooltip_box": {"x": 0, "y": 0, "w": 0, "h": 0}
+    },
+    "arrow_expand": {
+        "enabled": False,
+        "check_interval_sec": 60.0,
+        "match_threshold": 0.50,
+        "inventory_key": "i",
+        "close_after_expand": True,
+        "item_order": ["Arrow Pack x10.png", "Arrow Pack x3.png"],
+        "items": {
+            "Arrow Pack x10.png": {"enabled": True, "pack_size": 10},
+            "Arrow Pack x3.png": {"enabled": True, "pack_size": 3}
+        }
     }
 }
 
@@ -331,5 +353,11 @@ class Config:
     @property
     def vending_items_dir(self) -> Path:
         p = self.assets_dir / "vending_items"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def arrow_packs_dir(self) -> Path:
+        p = self.assets_dir / "arrow_packs"
         p.mkdir(parents=True, exist_ok=True)
         return p

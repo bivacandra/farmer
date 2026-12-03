@@ -5,6 +5,24 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.7.0] - 2026-12-03
+
+### 🟢 Added
+- **Auto Repair Durability Senjata (Resolve #38)**:
+  - Menambahkan tab baru **🔧 Repair & Arrow** berisi konfigurasi Auto Repair Durability senjata (Batas Repair `<= threshold`, Key Repair, kalibrasi `🎯 Slot Senjata`, kalibrasi **`📐 Area Tooltip`**, dan tombol **`🔧 Tes & Repair`**).
+  - Otomatis membuka Inventory (jika belum terbuka), mengarahkan kursor ke slot senjata, membaca `Durability: X / Y` dari tooltip menggunakan OCR (Tesseract / EasyOCR / WinRT **WindowsOCR** bawaan Windows 10/11), menutup Inventory, lalu menekan hotkey repair bila durability `<= threshold`.
+- **Auto Expand Arrow Pack x3 / x10 (Resolve #39)**:
+  - Menambahkan fitur Auto Expand Arrow pack (`Arrow Pack x10.png` & `Arrow Pack x3.png` bawaan serta crop/tambah gambar custom) lengkap dengan urutan prioritas (`Top`/`▲`/`▼`), syarat minimal slot kosong otomatis (`>= 3` untuk x3, `>= 10` untuk x10), dan tombol **`🏹 Expand Sekarang`**.
+- **Mode Operasi `Repair & Arrow Standalone` + Interval Bersama & HUD Dashboard**:
+  - Menambahkan Mode Operasi **`Repair & Arrow Standalone`** (`repair_arrow_standalone`) khusus Archer dan menggabungkan pengecekan Auto Repair + Auto Expand Arrow dalam **1x buka Inventory** menggunakan **1 interval bersama** (`check_repair_and_arrow`).
+  - Menampilkan **🔧 Durability** senjata dan **🎒 Slot Kosong** Inventory langsung di kartu **Vitals** Dashboard.
+
+### 🐛 Fixed & ⚡ Performance
+- Memperbaiki kegagalan OCR pada font kecil tooltip senjata Windows (`l) 41)`): menambahkan preprocessing grayscale halus **`_preprocess_smooth_white`** (stretch putih netral tanpa potongan biner keras + upscale `4x` LANCZOS), penyempitan crop otomatis di dalam panel Inventory agar tidak membaca teks nama karakter di luar tas, serta opsi kalibrasi **`📐 Area Tooltip`**.
+- Mengoptimalkan preprocessing OCR menggunakan vectorization `numpy` (dengan fallback Python murni) dan membatasi pemindaian status Inventory terbuka di `_run_passive_guard_loop` menjadi tiap 5 detik untuk menghemat CPU di mode standalone.
+
+---
+
 ## [v1.6.0] - 2026-12-03
 
 ### 🟢 Added

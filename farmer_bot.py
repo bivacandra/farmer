@@ -41,11 +41,26 @@ class FarmerBot:
         self._last_exp_guard_time: float = 0.0
         self.pots.on_exp_check_callback = self.check_exp_guard
 
+        self._inv_action_lock = threading.Lock()
+        self._last_tools_check_time: float = 0.0
+        self._last_durability_check_time: float = 0.0
+        self._last_arrow_check_time: float = 0.0
+        self.last_durability_reading: Optional[Tuple[int, int]] = None
+        self.last_inventory_empty: Optional[int] = None
+        self.last_inventory_total: Optional[int] = None
+        self.repair_count: int = 0
+        self.arrow_expand_count: int = 0
+
     def reset_exp_guard(self) -> None:
         with self._exp_lock:
             self._exp_hit_count = 0
             self._exp_triggered = False
             self._last_exp_guard_time = 0.0
+
+    def reset_combat_tool_timers(self) -> None:
+        self._last_tools_check_time = 0.0
+        self._last_durability_check_time = 0.0
+        self._last_arrow_check_time = 0.0
 
     def check_exp_guard(self, client_img=None, force_enable: bool = False) -> bool:
         """
@@ -262,18 +277,37 @@ class FarmerBot:
                 return c, r
         return None
 
+    def update_inventory_slot_stats(self, client_img: Image.Image) -> Tuple[int, int]:
+        """Counts empty inventory slots from client_img and stores (empty, total)."""
+        inv = self.config.get("inventory", {}) or {}
+        cols = int(inv.get("cols", 6))
+        rows = int(inv.get("rows", 4))
+        total = cols * rows
+        empty_count = 0
+        for r in range(rows):
+            for c in range(cols):
+                crop = self.get_inventory_slot_crop(client_img, c, r)
+                if self.matcher.is_slot_empty(crop):
+                    empty_count += 1
+        self.last_inventory_empty = empty_count
+        self.last_inventory_total = total
+        return empty_count, total
+
     def scan_inventory_status(self, client_img: Image.Image) -> List[Dict]:
         """Scans and returns the status of every inventory slot."""
         inv = self.config.get("inventory")
         cols = inv.get("cols", 6)
         rows = inv.get("rows", 4)
         results = []
+        empty_count = 0
 
         for r in range(rows):
             for c in range(cols):
                 idx = (r * cols) + c + 1
                 crop = self.get_inventory_slot_crop(client_img, c, r)
                 is_empty = self.matcher.is_slot_empty(crop)
+                if is_empty:
+                    empty_count += 1
                 results.append({
                     "col": c,
                     "row": r,
@@ -281,6 +315,8 @@ class FarmerBot:
                     "is_empty": is_empty,
                     "crop": crop
                 })
+        self.last_inventory_empty = empty_count
+        self.last_inventory_total = cols * rows
         return results
 
     def scan_storage_status(self, client_img: Image.Image) -> List[Dict]:
@@ -738,6 +774,7 @@ class FarmerBot:
                 )
 
                 items_to_transfer = []
+                hunt_empty_count = 0
 
                 for r in range(rows):
                     for c in range(cols):
@@ -745,6 +782,7 @@ class FarmerBot:
                         slot_idx = (r * cols) + c + 1
 
                         if self.matcher.is_slot_empty(slot_crop):
+                            hunt_empty_count += 1
                             # Slot kosong: bersihkan tracker agar jika nanti ada item baru masuk slot ini, langsung di-log
                             last_logged_slot_status.pop(slot_idx, None)
                             continue
@@ -777,6 +815,9 @@ class FarmerBot:
                             items_to_transfer.append((c, r, slot_idx, bl_name, sc, th_hunt))
 
                 # 2. Jika ada item yang perlu dipindahkan ke storage
+                self.last_inventory_empty = hunt_empty_count
+                self.last_inventory_total = cols * rows
+
                 if items_to_transfer:
                     if self.config.get("storage_popup", "auto_dismiss", False):
                         self.dismiss_storage_popup()
@@ -810,7 +851,12 @@ class FarmerBot:
                         self.log(f"[Auto Hunt] Pindah Slot #{slot_idx}{match_info} -> Storage Kosong #{dest_idx} [{target_store_r+1},{target_store_c+1}]...")
                         self.input.drag_and_drop(slot_cx, slot_cy, dest_cx, dest_cy)
                         self.session_items_transferred += 1
+                        hunt_empty_count += 1
+                        self.last_inventory_empty = min(cols * rows, hunt_empty_count)
                         time.sleep(self.config.get("delays", "post_action_delay_sec", 0.15))
+
+                # 2b. Maintenance berkala dalam 1x buka Inventory (Arrow Expand & Repair Durability)
+                self.check_repair_and_arrow()
 
                 # 3. Jeda interval sebelum pemindaian berikutnya
                 sleep_start = time.time()
@@ -1387,3 +1433,265 @@ class FarmerBot:
         finally:
             self.is_running = False
         return slots_filled
+
+    # =========================================================================
+    # TASK 7 & 8: Auto Repair Durability (#38) & Auto Expand Arrow (#39)
+    # =========================================================================
+    def _pause_combat_controllers(self) -> Tuple[bool, bool]:
+        prev_sk = bool(getattr(self.skills, "is_paused", False))
+        prev_pot = bool(getattr(self.pots, "is_paused", False))
+        if getattr(self.skills, "is_running", False):
+            self.skills.is_paused = True
+        if getattr(self.pots, "is_running", False):
+            self.pots.is_paused = True
+        return prev_sk, prev_pot
+
+    def _restore_combat_controllers(self, prev_sk: bool, prev_pot: bool) -> None:
+        if getattr(self.skills, "is_running", False):
+            self.skills.is_paused = prev_sk
+        if getattr(self.pots, "is_running", False):
+            self.pots.is_paused = prev_pot
+
+    def _ensure_inventory_open(self, inv_key: str = "i") -> Tuple[Optional[Image.Image], bool]:
+        """Ensures Inventory is open; returns (client_img, opened_by_us)."""
+        client_img = self.screen.capture_client()
+        inv_open = bool(client_img is not None and self.matcher.detect_inventory_open(client_img))
+        if inv_open:
+            return client_img, False
+        self.input.press_key(inv_key)
+        time.sleep(0.35)
+        return self.screen.capture_client(), True
+
+    def _get_active_arrow_packs(self, arr_cfg: Dict) -> Tuple[List, List]:
+        """Returns (all_icons, enabled_ordered_packs) from arrow_packs_dir."""
+        arrow_dir = self.config.arrow_packs_dir
+        all_icons = (
+            self.matcher.list_image_files(arrow_dir)
+            if hasattr(self.matcher, "list_image_files")
+            else list(arrow_dir.glob("*.png")) + list(arrow_dir.glob("*.jpg"))
+        )
+        items_meta = arr_cfg.get("items", {}) or {}
+        saved_order = list(arr_cfg.get("item_order", []) or [])
+        file_map = {p.name: p for p in all_icons}
+        ordered_packs = [file_map[n] for n in saved_order if n in file_map]
+        seen = {p.name for p in ordered_packs}
+        ordered_packs.extend(p for p in all_icons if p.name not in seen)
+        active_packs = [p for p in ordered_packs if bool(items_meta.get(p.name, {}).get("enabled", True))]
+        return all_icons, active_packs
+
+    def _expand_arrow_in_inventory(
+        self, client_img: Image.Image, arr_cfg: Dict, all_icons: List, active_packs: List, force: bool = False
+    ) -> int:
+        """Scans an already-open inventory screenshot and right-clicks one eligible arrow pack."""
+        threshold = float(arr_cfg.get("match_threshold", 0.50))
+        items_meta = arr_cfg.get("items", {}) or {}
+        arrow_dir = self.config.arrow_packs_dir
+
+        inv = self.config.get("inventory", {}) or {}
+        cols = int(inv.get("cols", 6))
+        rows = int(inv.get("rows", 4))
+
+        empty_count = 0
+        occupied = []
+        for r in range(rows):
+            for c in range(cols):
+                crop = self.get_inventory_slot_crop(client_img, c, r)
+                if self.matcher.is_slot_empty(crop):
+                    empty_count += 1
+                else:
+                    occupied.append((c, r, (r * cols) + c + 1, crop))
+        self.last_inventory_empty = empty_count
+        self.last_inventory_total = cols * rows
+
+        all_names = {p.name for p in all_icons}
+        for pack_path in active_packs:
+            default_sz = 3 if ("x3" in pack_path.stem.lower() or pack_path.stem.endswith("3")) else 10
+            pack_size = max(1, int(items_meta.get(pack_path.name, {}).get("pack_size", default_sz) or default_sz))
+            if empty_count < pack_size:
+                if force:
+                    self.log(f"ℹ️ [Auto Expand Arrow] Slot kosong {empty_count} < {pack_size} untuk '{pack_path.stem}' -> Skip.")
+                continue
+
+            excluded_others = all_names - {pack_path.name}
+            for c, r, slot_idx, crop in occupied:
+                is_match, _, score = self.matcher.match_item_in_whitelist(
+                    crop,
+                    whitelist_dir=arrow_dir,
+                    threshold=threshold,
+                    excluded_names=excluded_others
+                )
+                if round(score, 2) >= round(threshold, 2) or score >= (threshold - 1e-4):
+                    is_match = True
+                if is_match:
+                    cx, cy = self.get_inventory_slot_coords(c, r)
+                    self.input.right_click(cx, cy, fast=True)
+                    time.sleep(0.30)
+                    self.arrow_expand_count += 1
+                    self.last_inventory_empty = max(0, empty_count - max(0, pack_size - 1))
+                    self.log(
+                        f"🏹 [Auto Expand Arrow] Slot #{slot_idx} '{pack_path.stem}' (Isi {pack_size}) "
+                        f"diklik kanan (Slot kosong: {empty_count} >= {pack_size})."
+                    )
+                    return 1
+
+        if force:
+            self.log(f"ℹ️ [Auto Expand Arrow] Tidak ada arrow pack yang dieksekusi (Slot kosong: {empty_count}).")
+        return 0
+
+    def _capture_weapon_tooltip(self, dur_cfg: Dict) -> Optional[Image.Image]:
+        """Hovers equipped weapon inside open Inventory and crops its durability tooltip."""
+        wx = int(dur_cfg.get("weapon_x", 0) or 0)
+        wy = int(dur_cfg.get("weapon_y", 0) or 0)
+        if wx <= 0 or wy <= 0:
+            inv = self.config.get("inventory", {}) or {}
+            wx = int(inv.get("x1", 28)) + 19
+            wy = max(12, int(inv.get("y1", 289)) - 163)
+
+        hover_dur = max(0.35, float(self.config.get("delays", "hover_delay_sec", 0.35) or 0.35))
+        self.input.hover(wx, wy, duration=hover_dur)
+        shot = self.screen.capture_client()
+        tooltip_img = None
+        if shot is not None:
+            tb = dur_cfg.get("tooltip_box", {}) or {}
+            tx, ty, tw, th = int(tb.get("x", 0) or 0), int(tb.get("y", 0) or 0), int(tb.get("w", 0) or 0), int(tb.get("h", 0) or 0)
+            if tw > 10 and th > 10:
+                x1 = max(0, tx)
+                y1 = max(0, ty)
+                x2 = min(shot.width, tx + tw)
+                y2 = min(shot.height, ty + th)
+            else:
+                inv = self.config.get("inventory", {}) or {}
+                inv_x1 = int(inv.get("x1", wx))
+                inv_x2 = int(inv.get("x2", wx + 200))
+                x1 = max(0, min(wx - 35, inv_x1 - 20))
+                y1 = max(0, wy + 15)
+                x2 = min(shot.width, max(wx + 200, inv_x2 + 25))
+                y2 = min(shot.height, wy + 225)
+            if x2 > x1 and y2 > y1:
+                tooltip_img = shot.crop((x1, y1, x2, y2))
+
+        self.input.move_to(max(5, wx - 40), max(5, wy - 40), smooth=False)
+        return tooltip_img
+
+    def _evaluate_and_repair_durability(self, tooltip_img: Optional[Image.Image], dur_cfg: Dict) -> Optional[Dict[str, int]]:
+        """Runs OCR on weapon tooltip crop and triggers repair key if durability <= threshold."""
+        threshold = int(dur_cfg.get("threshold", 5) or 0)
+        repair_key = str(dur_cfg.get("repair_key", "8")).strip().lower() or "8"
+        dur = self.ocr.read_durability(tooltip_img) if tooltip_img is not None else None
+        self.last_durability_reading = dur
+        if dur is None:
+            eng = getattr(self.ocr, "last_ocr_engine", "None")
+            raw_snip = (getattr(self.ocr, "last_ocr_text", "") or "").replace("\n", " | ")[:120]
+            self.log(f"⚠️ [Durability] Angka durability (X / Y) tidak terbaca (Engine: {eng}, Text: '{raw_snip}').")
+            return None
+
+        cur_d, max_d = dur
+        self.log(f"🔧 [Durability] Senjata: {cur_d}/{max_d} (Batas Repair: <= {threshold})")
+        if cur_d <= threshold:
+            self.log(f"🛠️ [Auto Repair] Durability {cur_d}/{max_d} <= {threshold}! Menekan key '{repair_key.upper()}'...")
+            self.input.press_key(repair_key)
+            self.repair_count += 1
+            return {"cur": cur_d, "max": max_d, "repaired": 1}
+        return {"cur": cur_d, "max": max_d, "repaired": 0}
+
+    def check_repair_and_arrow(
+        self,
+        force: bool = False,
+        check_durability: Optional[bool] = None,
+        check_arrow: Optional[bool] = None,
+        standalone: bool = False
+    ) -> Dict[str, object]:
+        """
+        Issue #38 & #39 combined pass: opens Inventory once using a unified check interval,
+        expands arrow packs if enabled/eligible, checks weapon durability tooltip, closes Inventory,
+        then triggers repair key if needed.
+        """
+        dur_cfg = self.config.get("durability_guard", {}) or {}
+        arr_cfg = self.config.get("arrow_expand", {}) or {}
+
+        do_dur = bool(dur_cfg.get("enabled", False)) if check_durability is None else bool(check_durability)
+        do_arr = bool(arr_cfg.get("enabled", False)) if check_arrow is None else bool(check_arrow)
+        if standalone and not do_dur and not do_arr:
+            do_dur = True
+            do_arr = True
+
+        result: Dict[str, object] = {"durability": None, "expanded": 0}
+        if not do_dur and not do_arr:
+            return result
+
+        raw_iv = dur_cfg.get("check_interval_sec", arr_cfg.get("check_interval_sec", 60.0))
+        if raw_iv in (None, "", 0):
+            raw_iv = arr_cfg.get("check_interval_sec", 60.0)
+        interval = max(5.0, float(raw_iv or 60.0))
+
+        if not force and (time.time() - self._last_tools_check_time) < interval:
+            return result
+
+        with self._inv_action_lock:
+            now_ts = time.time()
+            if not force and (now_ts - self._last_tools_check_time) < interval:
+                return result
+
+            all_icons, active_packs = self._get_active_arrow_packs(arr_cfg) if do_arr else ([], [])
+            if do_arr and not active_packs and force and not do_dur:
+                self.log("⚠️ [Auto Expand Arrow] Tidak ada item arrow pack yang aktif.")
+                return result
+            if do_arr and not active_packs and not do_dur:
+                self._last_tools_check_time = now_ts
+                self._last_arrow_check_time = now_ts
+                return result
+
+            self._last_tools_check_time = now_ts
+            if do_dur:
+                self._last_durability_check_time = now_ts
+            if do_arr:
+                self._last_arrow_check_time = now_ts
+
+            inv_key = str(dur_cfg.get("inventory_key") or arr_cfg.get("inventory_key") or "i").strip().lower() or "i"
+            close_after = bool(arr_cfg.get("close_after_expand", True))
+
+            prev_sk, prev_pot = self._pause_combat_controllers()
+            opened_by_us = False
+            tooltip_img = None
+            try:
+                if force:
+                    self.wm.activate_window()
+                    time.sleep(0.2)
+                client_img, opened_by_us = self._ensure_inventory_open(inv_key)
+                if client_img is None:
+                    return result
+
+                if do_arr and active_packs:
+                    result["expanded"] = self._expand_arrow_in_inventory(
+                        client_img, arr_cfg, all_icons, active_packs, force=force
+                    )
+                else:
+                    self.update_inventory_slot_stats(client_img)
+
+                if do_dur:
+                    tooltip_img = self._capture_weapon_tooltip(dur_cfg)
+            except Exception as e:
+                self.log(f"⚠️ [Repair & Arrow] Error saat memeriksa Inventory: {e}")
+            finally:
+                if opened_by_us and (do_dur or close_after):
+                    try:
+                        self.input.press_key(inv_key)
+                        time.sleep(0.2)
+                    except Exception:
+                        pass
+                self._restore_combat_controllers(prev_sk, prev_pot)
+
+            if do_dur:
+                result["durability"] = self._evaluate_and_repair_durability(tooltip_img, dur_cfg)
+
+            return result
+
+    def check_and_repair_durability(self, force: bool = False) -> Optional[Dict[str, int]]:
+        """Checks weapon tooltip 'Durability: X / Y' and presses repair key if <= threshold."""
+        res = self.check_repair_and_arrow(force=force, check_durability=True, check_arrow=False)
+        return res.get("durability")  # type: ignore[return-value]
+
+    def check_and_expand_arrow(self, force: bool = False) -> int:
+        """Checks Inventory empty slots and right-clicks matching arrow pack."""
+        res = self.check_repair_and_arrow(force=force, check_durability=False, check_arrow=True)
+        return int(res.get("expanded", 0) or 0)

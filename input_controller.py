@@ -80,8 +80,8 @@ class InputController:
         self.move_to(rel_x, rel_y)
         self._sleep(duration)
 
-    def click(self, rel_x: int, rel_y: int, fast: bool = False) -> None:
-        """Performs left click at coordinate (scales settle/hold by speed_level when fast=True)."""
+    def _mouse_click(self, rel_x: int, rel_y: int, button: str = "left", fast: bool = False) -> None:
+        """Performs left or right mouse click at coordinate (scales timing when fast=True)."""
         if fast:
             sp = max(1, min(10, int(self.config.get("delays", "speed_level", 5) or 5)))
             hold_sec = max(0.012, 0.05 - (sp - 1) * 0.0042)
@@ -92,18 +92,29 @@ class InputController:
 
         self.move_to(rel_x, rel_y, smooth=not fast)
         self._sleep(hold_sec)
+        is_right = (button == "right")
         if sys.platform == "win32":
             import ctypes
-            ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
+            down_flag = 0x0008 if is_right else 0x0002  # RIGHTDOWN : LEFTDOWN
+            up_flag = 0x0010 if is_right else 0x0004    # RIGHTUP : LEFTUP
+            ctypes.windll.user32.mouse_event(down_flag, 0, 0, 0, 0)
             self._sleep(hold_sec)
-            ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
+            ctypes.windll.user32.mouse_event(up_flag, 0, 0, 0, 0)
         elif HAS_DIRECT_INPUT:
-            pydirectinput.mouseDown()
+            pydirectinput.mouseDown(button=button)
             self._sleep(hold_sec)
-            pydirectinput.mouseUp()
+            pydirectinput.mouseUp(button=button)
         elif HAS_PYAUTOGUI:
-            pyautogui.click()
+            pyautogui.click(button=button)
         self._sleep(post_sec)
+
+    def click(self, rel_x: int, rel_y: int, fast: bool = False) -> None:
+        """Performs left click at coordinate (scales settle/hold by speed_level when fast=True)."""
+        self._mouse_click(rel_x, rel_y, button="left", fast=fast)
+
+    def right_click(self, rel_x: int, rel_y: int, fast: bool = False) -> None:
+        """Performs right click at coordinate (used e.g. to expand bulk arrow packs)."""
+        self._mouse_click(rel_x, rel_y, button="right", fast=fast)
 
     def drag_and_drop(self, start_x: int, start_y: int, end_x: int, end_y: int, duration: float = None) -> None:
         """

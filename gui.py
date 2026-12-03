@@ -1380,6 +1380,7 @@ class FarmerGUI(ctk.CTk):
         self.tab_whitelist = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_vending = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_skill = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_tools = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_pot = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_settings = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
 
@@ -1392,6 +1393,7 @@ class FarmerGUI(ctk.CTk):
             "whitelist": (self.tab_whitelist, "💰", "Blacklist Jual"),
             "vending": (self.tab_vending, "🏪", "Auto Vending"),
             "skill": (self.tab_skill, "⚡", "Auto Skill"),
+            "tools": (self.tab_tools, "🔧", "Repair & Arrow"),
             "pot": (self.tab_pot, "🧪", "Auto Pot"),
             "settings": (self.tab_settings, "⚙️", "Pengaturan"),
         }
@@ -1400,6 +1402,7 @@ class FarmerGUI(ctk.CTk):
             "dashboard": self._build_dashboard_tab,
             "pot": self._build_pot_tab,
             "skill": self._build_skill_tab,
+            "tools": self._build_combat_tools_tab,
             "settings": self._build_settings_tab,
             "area": self._build_area_tab,
             "inspector": self._build_inspector_tab,
@@ -1509,12 +1512,12 @@ class FarmerGUI(ctk.CTk):
         ).pack(fill=tk.X, padx=6, pady=(6, 4))
 
         for key, (frame, icon, title) in self.tab_map.items():
-            btn_container = ctk.CTkFrame(self.sidebar_frame, fg_color="transparent", height=40, corner_radius=0)
-            btn_container.pack(fill=tk.X, padx=0, pady=2)
+            btn_container = ctk.CTkFrame(self.sidebar_frame, fg_color="transparent", height=37, corner_radius=0)
+            btn_container.pack(fill=tk.X, padx=0, pady=1)
             btn_container.pack_propagate(False)
 
-            indicator = ctk.CTkFrame(btn_container, fg_color="transparent", width=3, height=22, corner_radius=2)
-            indicator.pack(side=tk.LEFT, padx=(3, 4), pady=9)
+            indicator = ctk.CTkFrame(btn_container, fg_color="transparent", width=3, height=20, corner_radius=2)
+            indicator.pack(side=tk.LEFT, padx=(3, 4), pady=8)
 
             btn = ctk.CTkButton(
                 btn_container,
@@ -1528,7 +1531,7 @@ class FarmerGUI(ctk.CTk):
                 height=34,
                 command=lambda k=key: self.select_tab(k)
             )
-            btn.pack(side=tk.LEFT, padx=(0, 6), pady=3)
+            btn.pack(side=tk.LEFT, padx=(0, 6), pady=1)
             self._bind_sidebar_tooltip(btn, title)
 
             self.sidebar_buttons[key] = (btn_container, indicator, btn)
@@ -1686,6 +1689,28 @@ class FarmerGUI(ctk.CTk):
         )
         self.dash_bar_exp.pack(fill=tk.X)
         self.dash_bar_exp.set(0.0)
+
+        # Row 2: Weapon Durability & Empty Inventory Slots
+        dur_col = ctk.CTkFrame(vitals_bars, fg_color="transparent")
+        dur_col.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(6, 0))
+        ctk.CTkLabel(dur_col, text="🔧 Durability", font=("Segoe UI", 10, "bold"), text_color="#F59E0B", height=16).pack(side=tk.LEFT)
+        dur_cfg_init = self.config.get("durability_guard", {}) or {}
+        init_dur_thresh = int(dur_cfg_init.get("threshold", 5) or 0)
+        init_dur_txt = f"Standby (-- | <={init_dur_thresh})" if dur_cfg_init.get("enabled", False) else "Standby (Off)"
+        self.lbl_dash_durability = ctk.CTkLabel(
+            dur_col, text=init_dur_txt, font=("Consolas", 9, "bold"), text_color="#9CA3AF", height=16
+        )
+        self.lbl_dash_durability.pack(side=tk.RIGHT)
+
+        slot_col = ctk.CTkFrame(vitals_bars, fg_color="transparent")
+        slot_col.grid(row=2, column=1, sticky="ew", pady=(6, 0))
+        ctk.CTkLabel(slot_col, text="🎒 Slot Kosong", font=("Segoe UI", 10, "bold"), text_color="#34D399", height=16).pack(side=tk.LEFT)
+        inv_init = self.config.get("inventory", {}) or {}
+        init_tot_slots = int(inv_init.get("cols", 6)) * int(inv_init.get("rows", 4))
+        self.lbl_dash_empty_slots = ctk.CTkLabel(
+            slot_col, text=f"--/{init_tot_slots}", font=("Consolas", 9, "bold"), text_color="#9CA3AF", height=16
+        )
+        self.lbl_dash_empty_slots.pack(side=tk.RIGHT)
 
         # ---------------------------------------------------------------------
         # 2. KONTROL EKSEKUSI & WINDOW
@@ -1888,6 +1913,7 @@ class FarmerGUI(ctk.CTk):
             ("Gudang ➔ Tas", "Tarik item Gudang ke slot kosong tas", "storage_to_inv"),
             ("Tas ➔ NPC Merchant", "Jual isi tas ke toko NPC (kecuali Blacklist)", "inv_to_merchant"),
             ("EXP Guard Monitor", "Pantau bar EXP bawaan game & stop/tutup saat batas tercapai", "exp_guard_only"),
+            ("Repair & Arrow Standalone", "Pantau repair senjata & expand arrow berkala (khusus Archer)", "repair_arrow_standalone"),
             ("Auto Vending", "Pasang item tas & harga toko personal Vendor otomatis", "auto_vending")
         ]
 
@@ -3388,6 +3414,8 @@ class FarmerGUI(ctk.CTk):
             return self.config.storage_blacklist_dir, "Blacklist Simpan Gudang"
         elif target == "vending_items":
             return self.config.vending_items_dir, "Auto Vending"
+        elif target == "arrow_packs":
+            return self.config.arrow_packs_dir, "Auto Expand Arrow"
         else:
             return self.config.merchant_blacklist_dir, "Blacklist Jual NPC"
 
@@ -3406,6 +3434,14 @@ class FarmerGUI(ctk.CTk):
             self._refresh_vending_items_view()
             if added_filename:
                 self.after(80, lambda fn=added_filename: self._open_vending_item_editor(fn))
+        elif target == "arrow_packs":
+            if added_filename:
+                arr_cfg = self.config.data.setdefault("arrow_expand", {})
+                items_meta = arr_cfg.setdefault("items", {})
+                pack_size = 3 if ("x3" in added_filename.lower() or "3" in Path(added_filename).stem) else 10
+                items_meta.setdefault(added_filename, {"enabled": True, "pack_size": pack_size})
+                self.config.save()
+            self._refresh_arrow_packs_view()
         else:
             self.refresh_whitelist_view()
 
@@ -4016,6 +4052,402 @@ class FarmerGUI(ctk.CTk):
             sw = self._make_obsidian_switch(
                 sw_holder, variable=var_en, text="",
                 command=lambda fn=p.name, v=var_en: self._toggle_vending_item(fn, v)
+            )
+            sw.configure(width=40)
+            sw.pack()
+
+    # =========================================================================
+    # TAB 6C: Repair Durability & Auto Expand Arrow (#38, #39) - Obsidian Dark
+    # =========================================================================
+    def _build_combat_tools_tab(self):
+        _, container = self._make_scroll_page(self.tab_tools)
+
+        dur_cfg = self.config.get("durability_guard", {}) or {}
+        arr_cfg = self.config.get("arrow_expand", {}) or {}
+        valid_keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "e", "r", "f",
+                      "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"]
+
+        # 0. Shared Interval Card (Repair & Arrow run together in 1 Inventory open)
+        _, iv_inner, _ = self._make_obsidian_card(
+            container, "⏱️ INTERVAL CEK BERSAMA (REPAIR & ARROW)", title_color="#60A5FA", bottom_pad=8
+        )
+        iv_row = ctk.CTkFrame(iv_inner, fg_color="transparent")
+        iv_row.pack(fill=tk.X)
+        ctk.CTkLabel(iv_row, text="Interval Cek (dtk):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        shared_iv = dur_cfg.get("check_interval_sec", arr_cfg.get("check_interval_sec", 60.0))
+        self.entry_tools_interval = self._make_obsidian_entry(iv_row, width=60, font_color="#60A5FA")
+        self.entry_tools_interval.insert(0, str(shared_iv))
+        self.entry_tools_interval.pack(side=tk.LEFT, padx=(6, 10))
+        self._make_obsidian_btn(
+            iv_row, "💾 Simpan", command=self._save_combat_tools_settings,
+            variant="success", height=26, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 10))
+        ctk.CTkLabel(
+            iv_row,
+            text="Repair & Arrow memakai interval sama (1x buka Inventory).",
+            font=("Segoe UI", 10),
+            text_color="#9CA3AF"
+        ).pack(side=tk.LEFT)
+
+        # 1. Auto Repair Durability Card (#38)
+        _, dur_inner, _ = self._make_obsidian_card(
+            container, "🔧 AUTO REPAIR DURABILITY SENJATA", title_color="#F59E0B", bottom_pad=8
+        )
+
+        self.var_durability_enabled = tk.BooleanVar(value=bool(dur_cfg.get("enabled", False)))
+        sw_d_row = ctk.CTkFrame(dur_inner, fg_color="transparent")
+        sw_d_row.pack(fill=tk.X, pady=(0, 6))
+        self.sw_durability_enabled = self._make_obsidian_switch(
+            sw_d_row,
+            variable=self.var_durability_enabled,
+            text="🔧 Aktifkan Auto Repair Durability (Hunt / Skill / Guard / Repair & Arrow)",
+            command=self._save_combat_tools_settings,
+            text_color="#F59E0B"
+        )
+        self.sw_durability_enabled.pack(side=tk.LEFT)
+
+        dur_param = ctk.CTkFrame(dur_inner, fg_color="transparent")
+        dur_param.pack(fill=tk.X, pady=(0, 6))
+
+        ctk.CTkLabel(dur_param, text="Batas (<=):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_dur_threshold = self._make_obsidian_entry(dur_param, width=48, font_color="#FCA5A5")
+        self.entry_dur_threshold.insert(0, str(dur_cfg.get("threshold", 5)))
+        self.entry_dur_threshold.pack(side=tk.LEFT, padx=(4, 10))
+
+        ctk.CTkLabel(dur_param, text="Key Repair:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.combo_dur_key = self._make_obsidian_combo(dur_param, valid_keys, width=68)
+        cur_rk = str(dur_cfg.get("repair_key", "8")).lower()
+        self.combo_dur_key.set(cur_rk if cur_rk in valid_keys else "8")
+        self.combo_dur_key.pack(side=tk.LEFT, padx=(4, 0))
+
+        dur_coord = ctk.CTkFrame(dur_inner, fg_color="transparent")
+        dur_coord.pack(fill=tk.X, pady=(0, 6))
+        wx = int(dur_cfg.get("weapon_x", 0) or 0)
+        wy = int(dur_cfg.get("weapon_y", 0) or 0)
+        self.lbl_dur_weapon_pos = ctk.CTkLabel(
+            dur_coord,
+            text=f"Slot Senjata: ({wx}, {wy})" if (wx > 0 and wy > 0) else "Slot Senjata: Auto (Relatif Inventory)",
+            font=("Consolas", 10),
+            text_color="#9CA3AF"
+        )
+        self.lbl_dur_weapon_pos.pack(side=tk.LEFT, padx=(0, 12))
+
+        tb = dur_cfg.get("tooltip_box", {}) or {}
+        tw, th = int(tb.get("w", 0) or 0), int(tb.get("h", 0) or 0)
+        tx, ty = int(tb.get("x", 0) or 0), int(tb.get("y", 0) or 0)
+        self.lbl_dur_tooltip_pos = ctk.CTkLabel(
+            dur_coord,
+            text=f"Tooltip: ({tx},{ty} {tw}x{th})" if (tw > 10 and th > 10) else "Tooltip: Auto (Dalam Inventory)",
+            font=("Consolas", 10),
+            text_color="#9CA3AF"
+        )
+        self.lbl_dur_tooltip_pos.pack(side=tk.LEFT)
+
+        dur_btns = ctk.CTkFrame(dur_inner, fg_color="transparent")
+        dur_btns.pack(fill=tk.X, pady=(0, 4))
+        self._make_obsidian_btn(
+            dur_btns, "🎯 Kalibrasi Senjata", command=self._calibrate_weapon_slot,
+            variant="secondary", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            dur_btns, "📐 Area Tooltip", command=self._calibrate_weapon_tooltip_box,
+            variant="secondary", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            dur_btns, "🔧 Tes & Repair", command=lambda: self.run_specific_task("check_repair_durability"),
+            variant="warning", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            dur_btns, "💾 Simpan", command=self._save_combat_tools_settings,
+            variant="success", height=28, font_size=10
+        ).pack(side=tk.LEFT)
+
+        self.lbl_durability_status = ctk.CTkLabel(
+            dur_inner,
+            text="Status Durability: Standby (Klik 'Tes & Repair' untuk uji pembacaan tooltip)",
+            font=("Consolas", 10),
+            text_color="#9CA3AF",
+            anchor=tk.W
+        )
+        self.lbl_durability_status.pack(fill=tk.X, pady=(4, 0))
+
+        # 2. Auto Expand Arrow Card (#39)
+        _, arr_inner, self.lbl_arrow_card_title = self._make_obsidian_card(
+            container, "🏹 AUTO EXPAND ARROW (PACK x3 / x10)", title_color="#10B981", fill=tk.BOTH, expand=True, bottom_pad=4
+        )
+
+        self.var_arrow_enabled = tk.BooleanVar(value=bool(arr_cfg.get("enabled", False)))
+        sw_a_row = ctk.CTkFrame(arr_inner, fg_color="transparent")
+        sw_a_row.pack(fill=tk.X, pady=(0, 6))
+        self.sw_arrow_enabled = self._make_obsidian_switch(
+            sw_a_row,
+            variable=self.var_arrow_enabled,
+            text="🏹 Aktifkan Auto Expand Arrow (Klik kanan arrow pack saat slot kosong mencukupi)",
+            command=self._save_combat_tools_settings,
+            text_color="#10B981"
+        )
+        self.sw_arrow_enabled.pack(side=tk.LEFT)
+
+        arr_param = ctk.CTkFrame(arr_inner, fg_color="transparent")
+        arr_param.pack(fill=tk.X, pady=(0, 8))
+        ctk.CTkLabel(arr_param, text="Akurasi Match:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
+        self.entry_arr_thresh = self._make_obsidian_entry(arr_param, width=54, font_color="#34D399")
+        self.entry_arr_thresh.insert(0, str(arr_cfg.get("match_threshold", 0.50)))
+        self.entry_arr_thresh.pack(side=tk.LEFT, padx=(4, 10))
+
+        self._make_obsidian_btn(
+            arr_param, "💾 Simpan", command=self._save_combat_tools_settings,
+            variant="success", height=28, font_size=10
+        ).pack(side=tk.LEFT)
+
+        arr_bar = ctk.CTkFrame(arr_inner, fg_color="transparent")
+        arr_bar.pack(fill=tk.X, pady=(0, 8))
+        self._make_obsidian_btn(
+            arr_bar, "✂️ Item Tas", command=lambda: self.crop_icon_dialog(target="arrow_packs"),
+            variant="primary", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            arr_bar, "➕ Gambar", command=lambda: self.add_whitelist_icon(target="arrow_packs"),
+            variant="secondary", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            arr_bar, "🏹 Expand Sekarang", command=lambda: self.run_specific_task("expand_arrow"),
+            variant="success", height=28, font_size=10
+        ).pack(side=tk.LEFT, padx=(0, 6))
+        self._make_obsidian_btn(
+            arr_bar, "🔄 Refresh", command=self._refresh_arrow_packs_view,
+            variant="secondary", height=28, font_size=10, bold=False
+        ).pack(side=tk.LEFT)
+
+        self.arrow_packs_frame = ctk.CTkFrame(
+            arr_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
+        )
+        self.arrow_packs_frame.pack(fill=tk.BOTH, expand=True)
+
+        self._refresh_arrow_packs_view()
+
+    def _calibrate_weapon_slot(self):
+        self.wm.activate_window()
+        time.sleep(0.3)
+        client_img = self.screen.capture_client()
+
+        def on_saved(rect):
+            x1, y1, x2, y2 = rect
+            wx = (x1 + x2) // 2
+            wy = (y1 + y2) // 2
+            dur_cfg = self.config.data.setdefault("durability_guard", {})
+            dur_cfg["weapon_x"] = wx
+            dur_cfg["weapon_y"] = wy
+            self.config.save()
+            if hasattr(self, "lbl_dur_weapon_pos"):
+                self.lbl_dur_weapon_pos.configure(text=f"Slot Senjata: ({wx}, {wy})")
+            self.append_log(f"🔧 [Durability] Koordinat slot senjata disimpan: ({wx}, {wy}).")
+            self.show_toast("✓ Koordinat slot senjata disimpan!", level="success")
+
+        AreaSelectorWindow(self, "Slot Senjata di Inventory", 1, 1, client_img, on_saved)
+
+    def _calibrate_weapon_tooltip_box(self):
+        self.wm.activate_window()
+        time.sleep(0.3)
+        client_img = self.screen.capture_client()
+
+        def on_saved(rect):
+            x1, y1, x2, y2 = rect
+            w = max(1, x2 - x1)
+            h = max(1, y2 - y1)
+            dur_cfg = self.config.data.setdefault("durability_guard", {})
+            dur_cfg["tooltip_box"] = {"x": x1, "y": y1, "w": w, "h": h}
+            self.config.save()
+            if hasattr(self, "lbl_dur_tooltip_pos"):
+                self.lbl_dur_tooltip_pos.configure(text=f"Tooltip: ({x1},{y1} {w}x{h})")
+            self.append_log(f"📐 [Durability] Area Tooltip senjata disimpan: ({x1},{y1}) {w}x{h}.")
+            self.show_toast("✓ Area Tooltip senjata berhasil disimpan!", level="success")
+
+        AreaSelectorWindow(self, "Area Muncul Tooltip Durability Senjata", 1, 1, client_img, on_saved)
+
+    def _save_combat_tools_settings(self, silent: bool = False):
+        try:
+            shared_interval = max(5.0, float(self.entry_tools_interval.get().strip()))
+
+            dur_cfg = self.config.data.setdefault("durability_guard", {})
+            dur_cfg["enabled"] = bool(self.var_durability_enabled.get())
+            dur_cfg["check_interval_sec"] = shared_interval
+            dur_cfg["threshold"] = max(0, min(250, int(self.entry_dur_threshold.get().strip())))
+            dur_cfg["repair_key"] = self.combo_dur_key.get().strip().lower() or "8"
+
+            arr_cfg = self.config.data.setdefault("arrow_expand", {})
+            arr_cfg["enabled"] = bool(self.var_arrow_enabled.get())
+            arr_cfg["check_interval_sec"] = shared_interval
+            arr_cfg["match_threshold"] = max(0.35, min(0.99, float(self.entry_arr_thresh.get().strip())))
+
+            self.config.save()
+            if not silent:
+                self.append_log("🔧 [Repair & Arrow] Pengaturan berhasil disimpan.")
+                self.show_toast("✓ Pengaturan Repair & Arrow disimpan!", level="success")
+        except Exception as e:
+            if not silent:
+                self.show_toast(f"Gagal menyimpan Repair & Arrow: {e}", level="error")
+
+    def _toggle_arrow_pack(self, filename: str, var_en: tk.BooleanVar):
+        arr_cfg = self.config.data.setdefault("arrow_expand", {})
+        items_meta = arr_cfg.setdefault("items", {})
+        meta = items_meta.setdefault(filename, {"enabled": True, "pack_size": 10})
+        meta["enabled"] = bool(var_en.get())
+        self.config.save()
+        self._refresh_arrow_packs_view()
+
+    def _toggle_arrow_pack_size(self, filename: str):
+        arr_cfg = self.config.data.setdefault("arrow_expand", {})
+        items_meta = arr_cfg.setdefault("items", {})
+        meta = items_meta.setdefault(filename, {"enabled": True, "pack_size": 10})
+        meta["pack_size"] = 3 if int(meta.get("pack_size", 10) or 10) == 10 else 10
+        self.config.save()
+        self._refresh_arrow_packs_view()
+
+    def _move_arrow_pack(self, filename: str, direction: str):
+        icons = self._get_ordered_blacklist_icons("arrow_expand", self.config.arrow_packs_dir)
+        updated = self._reorder_list_item([p.name for p in icons], filename, direction)
+        if updated is None:
+            return
+        arr_cfg = self.config.data.setdefault("arrow_expand", {})
+        arr_cfg["item_order"] = updated
+        self.config.save()
+        self._refresh_arrow_packs_view()
+
+    def _delete_arrow_pack(self, path: Path):
+        if messagebox.askyesno("Konfirmasi", f"Hapus '{path.stem}' dari Auto Expand Arrow?"):
+            try:
+                fname = path.name
+                path.unlink()
+                arr_cfg = self.config.data.get("arrow_expand", {})
+                if isinstance(arr_cfg.get("items"), dict):
+                    arr_cfg["items"].pop(fname, None)
+                if isinstance(arr_cfg.get("item_order"), list):
+                    arr_cfg["item_order"] = [x for x in arr_cfg["item_order"] if x != fname]
+                self.config.save()
+                self._refresh_arrow_packs_view()
+            except Exception as e:
+                messagebox.showerror("Error", f"Gagal menghapus: {e}")
+
+    def _refresh_arrow_packs_view(self):
+        if not hasattr(self, "arrow_packs_frame"):
+            return
+        for w in self.arrow_packs_frame.winfo_children():
+            w.destroy()
+
+        icons = self._get_ordered_blacklist_icons("arrow_expand", self.config.arrow_packs_dir)
+        arr_cfg = self.config.get("arrow_expand", {}) or {}
+        items_meta = arr_cfg.get("items", {}) or {}
+        active_cnt = sum(1 for p in icons if bool(items_meta.get(p.name, {}).get("enabled", True)))
+
+        if hasattr(self, "lbl_arrow_card_title"):
+            self.lbl_arrow_card_title.configure(text=f"🏹 Daftar Arrow Pack ({active_cnt}/{len(icons)} Aktif)")
+
+        if not icons:
+            ctk.CTkLabel(
+                self.arrow_packs_frame,
+                text="Belum ada ikon arrow pack.\nKlik '✂️ Item Tas' atau '➕ Gambar' untuk mendaftarkan.",
+                text_color="#9CA3AF",
+                font=("Segoe UI", 11)
+            ).pack(pady=24, padx=10)
+            return
+
+        list_scroll = ctk.CTkScrollableFrame(
+            self.arrow_packs_frame,
+            fg_color="transparent",
+            height=190,
+            scrollbar_button_color="#1F2937",
+            scrollbar_button_hover_color="#374151"
+        )
+        list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
+        self._stabilize_scrollable_frame(list_scroll)
+
+        self._arrow_pack_images = []
+        self._arrow_pack_vars = []
+        total = len(icons)
+
+        for idx, p in enumerate(icons):
+            meta = items_meta.get(p.name, {})
+            is_enabled = bool(meta.get("enabled", True))
+            default_sz = 3 if ("x3" in p.stem.lower() or p.stem.endswith("3")) else 10
+            pack_size = max(1, int(meta.get("pack_size", default_sz) or default_sz))
+
+            row = ctk.CTkFrame(list_scroll, fg_color="#161C28", corner_radius=7, border_width=1, border_color="#1F2937")
+            row.pack(fill=tk.X, padx=4, pady=3)
+            rpad = ctk.CTkFrame(row, fg_color="transparent")
+            rpad.pack(fill=tk.X, padx=8, pady=6)
+
+            var_en = tk.BooleanVar(value=is_enabled)
+            self._arrow_pack_vars.append(var_en)
+            sw_holder = ctk.CTkFrame(rpad, fg_color="transparent")
+            sw_holder.pack(side=tk.LEFT, padx=(0, 4))
+
+            try:
+                pil_img = Image.open(p)
+                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(30, 30))
+                self._arrow_pack_images.append(ctk_img)
+                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 8))
+            except Exception:
+                pass
+
+            self._make_obsidian_btn(
+                rpad, "Hapus", command=lambda path=p: self._delete_arrow_pack(path),
+                variant="secondary", height=26, width=46, font_size=10, bold=False
+            ).pack(side=tk.RIGHT)
+
+            btn_down = self._make_obsidian_btn(
+                rpad, "▼", command=lambda fn=p.name: self._move_arrow_pack(fn, "down"),
+                variant="secondary", height=26, width=22, font_size=10, bold=True
+            )
+            if idx == total - 1:
+                btn_down.configure(state="disabled")
+            btn_down.pack(side=tk.RIGHT, padx=(0, 2))
+
+            btn_up = self._make_obsidian_btn(
+                rpad, "▲", command=lambda fn=p.name: self._move_arrow_pack(fn, "up"),
+                variant="secondary", height=26, width=22, font_size=10, bold=True
+            )
+            if idx == 0:
+                btn_up.configure(state="disabled")
+            btn_up.pack(side=tk.RIGHT, padx=(0, 2))
+
+            btn_top = self._make_obsidian_btn(
+                rpad, "Top", command=lambda fn=p.name: self._move_arrow_pack(fn, "top"),
+                variant="secondary", height=26, width=30, font_size=9, bold=True
+            )
+            if idx == 0:
+                btn_top.configure(state="disabled")
+            btn_top.pack(side=tk.RIGHT, padx=(0, 2))
+
+            self._make_obsidian_btn(
+                rpad, f"Isi:{pack_size}", command=lambda fn=p.name: self._toggle_arrow_pack_size(fn),
+                variant="primary", height=26, width=44, font_size=10, bold=True
+            ).pack(side=tk.RIGHT, padx=(0, 4))
+
+            info_col = ctk.CTkFrame(rpad, fg_color="transparent")
+            info_col.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+
+            ctk.CTkLabel(
+                info_col,
+                text=f"{idx + 1}. {p.stem}",
+                font=("Segoe UI", 11, "bold"),
+                text_color="#F3F4F6" if is_enabled else "#9CA3AF",
+                anchor="w"
+            ).pack(anchor="w")
+
+            badge_txt = f"Min ≥ {pack_size} Slot Kosong" if is_enabled else "Nonaktif • Skip"
+            badge_fg = "#0D2F26" if is_enabled else "#1F2937"
+            badge_tc = "#34D399" if is_enabled else "#9CA3AF"
+            bwrap = ctk.CTkFrame(info_col, fg_color=badge_fg, corner_radius=5)
+            bwrap.pack(anchor="w", pady=(3, 0))
+            ctk.CTkLabel(
+                bwrap, text=badge_txt, font=("Segoe UI", 9, "bold"),
+                fg_color="transparent", text_color=badge_tc, height=16
+            ).pack(padx=8, pady=2)
+
+            sw = self._make_obsidian_switch(
+                sw_holder, variable=var_en, text="",
+                command=lambda fn=p.name, v=var_en: self._toggle_arrow_pack(fn, v)
             )
             sw.configure(width=40)
             sw.pack()
@@ -6682,6 +7114,64 @@ class FarmerGUI(ctk.CTk):
             if hasattr(self, "lbl_dash_exp_pct"):
                 self.lbl_dash_exp_pct.configure(text=f"Standby  {guard_tag}", text_color="#9CA3AF")
 
+    def _update_combat_tools_dash_labels(self):
+        """Updates Dashboard durability and empty inventory slot readouts."""
+        dur_cfg = self.config.get("durability_guard", {}) or {}
+        thresh = int(dur_cfg.get("threshold", 5) or 0)
+        is_tools_mode = getattr(self, "current_running_task_name", "") == "repair_arrow_standalone"
+        dur_enabled = bool(dur_cfg.get("enabled", False)) or is_tools_mode
+
+        dur = getattr(self.bot, "last_durability_reading", None)
+        rep_cnt = int(getattr(self.bot, "repair_count", 0) or 0)
+        if dur is not None:
+            cur_d, max_d = dur
+            rep_sfx = f" • Rep:{rep_cnt}" if rep_cnt > 0 else ""
+            if cur_d <= thresh:
+                dur_txt = f"{cur_d}/{max_d} [Repair!]{rep_sfx}"
+                dur_col = "#EF4444"
+            elif cur_d <= thresh + 5:
+                dur_txt = f"{cur_d}/{max_d} [Menipis]{rep_sfx}"
+                dur_col = "#F59E0B"
+            else:
+                dur_txt = f"{cur_d}/{max_d} [Aman]{rep_sfx}"
+                dur_col = "#34D399"
+            if hasattr(self, "lbl_durability_status") and self.lbl_durability_status.winfo_exists():
+                self._set_label_if_changed(
+                    "tools_durability_status",
+                    self.lbl_durability_status,
+                    f"Status Durability: {cur_d}/{max_d} (Batas <= {thresh}{rep_sfx})",
+                    dur_col
+                )
+        else:
+            dur_txt = f"Standby (-- | <={thresh})" if dur_enabled else "Standby (Off)"
+            dur_col = "#9CA3AF"
+
+        if hasattr(self, "lbl_dash_durability") and self.lbl_dash_durability.winfo_exists():
+            self._set_label_if_changed("dash_durability", self.lbl_dash_durability, dur_txt, dur_col)
+
+        empty_n = getattr(self.bot, "last_inventory_empty", None)
+        total_n = getattr(self.bot, "last_inventory_total", None)
+        if total_n is None:
+            inv_cfg = self.config.get("inventory", {}) or {}
+            total_n = int(inv_cfg.get("cols", 6)) * int(inv_cfg.get("rows", 4))
+        exp_cnt = int(getattr(self.bot, "arrow_expand_count", 0) or 0)
+        exp_sfx = f" • Arr:{exp_cnt}" if exp_cnt > 0 else ""
+
+        if empty_n is not None:
+            slot_txt = f"{empty_n}/{total_n}{exp_sfx}"
+            if empty_n < 3:
+                slot_col = "#EF4444"
+            elif empty_n < 10:
+                slot_col = "#F59E0B"
+            else:
+                slot_col = "#34D399"
+        else:
+            slot_txt = f"--/{total_n}"
+            slot_col = "#9CA3AF"
+
+        if hasattr(self, "lbl_dash_empty_slots") and self.lbl_dash_empty_slots.winfo_exists():
+            self._set_label_if_changed("dash_empty_slots", self.lbl_dash_empty_slots, slot_txt, slot_col)
+
     def _update_pot_status(self):
         is_running = False
         try:
@@ -6728,6 +7218,8 @@ class FarmerGUI(ctk.CTk):
             if getattr(self, "_last_exp_ui_sig", None) != exp_sig:
                 self._last_exp_ui_sig = exp_sig
                 self._update_exp_labels(exp_pct, exp_src)
+
+            self._update_combat_tools_dash_labels()
 
             if hasattr(self, "lbl_dash_session_stats") and self.lbl_dash_session_stats.winfo_exists():
                 bot_running = bool(getattr(self.bot, "is_running", False))
@@ -7662,7 +8154,7 @@ class FarmerGUI(ctk.CTk):
         if not self.wm.hwnd and sys.platform == "win32":
             missing.append(("Jendela game Tantra belum terdeteksi", "dashboard"))
 
-        if mode in ("auto_storage_merchant_loop", "inv_to_storage", "storage_to_inv", "inv_to_merchant", "hunt_auto_deposit", "auto_vending"):
+        if mode in ("auto_storage_merchant_loop", "inv_to_storage", "storage_to_inv", "inv_to_merchant", "hunt_auto_deposit", "auto_vending", "repair_arrow_standalone"):
             inv = self.config.get("inventory", {})
             if inv.get("x2", 0) <= inv.get("x1", 0) or inv.get("y2", 0) <= inv.get("y1", 0):
                 missing.append(("Area Inventory belum valid (Tab Kalibrasi Area)", "area"))
@@ -7698,6 +8190,12 @@ class FarmerGUI(ctk.CTk):
             hp_b = pot_cfg.get("hp", {}).get("box", {})
             if hp_b.get("w", 0) <= 0 or hp_b.get("h", 0) <= 0:
                 missing.append(("Kotak HP Bar belum dikalibrasi (Tab Auto Pot)", "pot"))
+
+        if mode == "repair_arrow_standalone":
+            dur_en = bool((self.config.get("durability_guard", {}) or {}).get("enabled", False))
+            arr_en = bool((self.config.get("arrow_expand", {}) or {}).get("enabled", False))
+            if not dur_en and not arr_en:
+                missing.append(("Auto Repair & Auto Expand Arrow masih nonaktif (keduanya akan dijalankan jika lanjut)", "tools"))
 
         if not missing:
             return True
@@ -7776,6 +8274,9 @@ class FarmerGUI(ctk.CTk):
         self.bot.input.reset_abort()
         self.bot.reset_session_stats()
         self.bot.reset_exp_guard()
+        if hasattr(self, "entry_dur_threshold"):
+            self._save_combat_tools_settings(silent=True)
+        self.bot.reset_combat_tool_timers()
         self.current_running_task_name = mode
         self._set_header_status(f"RUNNING ({mode})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
         if hasattr(self, "lbl_dash_vitals_status"):
@@ -7826,6 +8327,23 @@ class FarmerGUI(ctk.CTk):
                         self._run_passive_guard_loop("EXP Guard Monitor", force_exp_guard=True)
                     finally:
                         self.bot.is_running = False
+                elif mode == "repair_arrow_standalone":
+                    dur_en = bool((self.config.get("durability_guard", {}) or {}).get("enabled", False))
+                    arr_en = bool((self.config.get("arrow_expand", {}) or {}).get("enabled", False))
+                    active_lbl = (
+                        "Auto Repair & Auto Expand Arrow"
+                        if (dur_en == arr_en)
+                        else ("Auto Repair Durability" if dur_en else "Auto Expand Arrow")
+                    )
+                    self.append_log(
+                        f"🏹 [Repair & Arrow Standalone] Menjalankan {active_lbl} dalam 1x buka Inventory berkala "
+                        "(Auto Hunt bawaan game dapat berjalan normal)."
+                    )
+                    self.bot.is_running = True
+                    try:
+                        self._run_passive_guard_loop("Repair & Arrow", standalone_tools=True)
+                    finally:
+                        self.bot.is_running = False
                 elif mode == "inv_to_storage":
                     self.bot.run_inventory_to_storage()
                 elif mode == "storage_to_inv":
@@ -7842,9 +8360,10 @@ class FarmerGUI(ctk.CTk):
         self.worker_thread = threading.Thread(target=runner, daemon=True)
         self.worker_thread.start()
 
-    def _run_passive_guard_loop(self, stop_label: str, force_exp_guard: bool = False):
-        """Shared passive monitoring loop checking character death and EXP guard threshold."""
+    def _run_passive_guard_loop(self, stop_label: str, force_exp_guard: bool = False, standalone_tools: bool = False):
+        """Shared passive monitoring loop checking character death, EXP guard, and unified Repair/Arrow tools."""
         last_check = 0.0
+        last_inv_slot_scan = 0.0
         while self.bot.is_running:
             if getattr(self.bot, "is_paused", False):
                 time.sleep(0.2)
@@ -7859,6 +8378,11 @@ class FarmerGUI(ctk.CTk):
                     break
                 if self.bot.check_exp_guard(client_img=client_img, force_enable=force_exp_guard):
                     break
+                if (now - last_inv_slot_scan) >= 5.0:
+                    last_inv_slot_scan = now
+                    if client_img is not None and self.matcher.detect_inventory_open(client_img):
+                        self.bot.update_inventory_slot_stats(client_img)
+                self.bot.check_repair_and_arrow(standalone=standalone_tools)
             time.sleep(0.2)
 
     def run_specific_task(self, task_name: str):
@@ -7871,6 +8395,8 @@ class FarmerGUI(ctk.CTk):
                 return
 
         self._apply_skill_gui_to_config(save_to_disk=False)
+        if task_name in ("check_repair_durability", "expand_arrow") and hasattr(self, "entry_dur_threshold"):
+            self._save_combat_tools_settings(silent=True)
         self.bot.input.reset_abort()
         self.bot.reset_session_stats()
         self.current_running_task_name = task_name
@@ -7894,6 +8420,24 @@ class FarmerGUI(ctk.CTk):
                     self.bot.run_inventory_to_storage()
                 elif task_name == "auto_vending":
                     self.bot.run_auto_vending()
+                elif task_name == "check_repair_durability":
+                    res = self.bot.check_and_repair_durability(force=True)
+                    def _upd_dur(r=res):
+                        if hasattr(self, "lbl_durability_status"):
+                            if r is None:
+                                self.lbl_durability_status.configure(
+                                    text="Status Durability: Gagal membaca tooltip (cek posisi senjata/OCR)",
+                                    text_color="#EF4444"
+                                )
+                            else:
+                                rep = " -> REPAIRED!" if r.get("repaired") else " (Aman)"
+                                self.lbl_durability_status.configure(
+                                    text=f"Status Durability: {r['cur']}/{r['max']}{rep}",
+                                    text_color="#F59E0B" if r.get("repaired") else "#34D399"
+                                )
+                    self.after(0, _upd_dur)
+                elif task_name == "expand_arrow":
+                    self.bot.check_and_expand_arrow(force=True)
                 elif task_name == "dismiss_popup":
                     self.bot.dismiss_storage_popup()
                 elif task_name == "auto_storage_merchant_loop":
