@@ -7,7 +7,7 @@ Thread-safe execution compatible with Auto Hunt and standalone modes.
 
 import threading
 import time
-from typing import Dict, Any, Callable, Optional, Tuple
+from typing import Dict, Any, Callable, List, Optional, Tuple
 from PIL import Image
 
 
@@ -60,7 +60,11 @@ class PotController:
         self.protect_skill_count: int = 0
         self.current_hp_pct: Optional[float] = None
         self.current_tp_pct: Optional[float] = None
+        self.current_exp_pct: Optional[float] = None
+        self.current_exp_source: str = ""
         self.last_read_time: float = 0.0
+        self._last_exp_check_time: float = 0.0
+        self.on_exp_check_callback: Optional[Callable[[], None]] = None
 
     def log(self, text: str):
         if self.log_fn:
@@ -84,6 +88,121 @@ class PotController:
         Solid blue or cyan gradient with strong blue dominance over red.
         """
         return b >= 100 and (b > r * 1.25) and (b >= g * 0.95)
+
+    @staticmethod
+    def is_exp_green_pixel(r: int, g: int, b: int) -> bool:
+        """Detects bright green EXP bar fill pixels along the bottom client edge."""
+        return g >= 85 and (g > r * 1.35) and (g > b * 1.35) and r < 110 and b < 90
+
+    @staticmethod
+    def _is_exp_bar_row_pixel(r: int, g: int, b: int) -> bool:
+        is_black = (r < 28 and g < 28 and b < 28)
+        is_white = (min(r, g, b) >= 150 and (max(r, g, b) - min(r, g, b)) <= 85)
+        return is_black or is_white or PotController.is_exp_green_pixel(r, g, b)
+
+    @staticmethod
+    def _locate_exp_bar_rows(img: Image.Image) -> List[int]:
+        """Locates horizontal pixel rows belonging to the bottom EXP bar."""
+        if img is None or img.width < 100 or img.height < 6:
+            return []
+        rgb = img if img.mode == "RGB" else img.convert("RGB")
+        px = rgb.load()
+        w, h = rgb.size
+        start_y = max(0, h - 26)
+        bar_rows: List[int] = []
+        for y in range(start_y, h):
+            sampled = 0
+            valid = 0
+            has_dark_or_green = False
+            for x in range(0, w, 2):
+                sampled += 1
+                r, g, b = px[x, y]
+                if PotController._is_exp_bar_row_pixel(r, g, b):
+                    valid += 1
+                    if (r < 28 and g < 28 and b < 28) or PotController.is_exp_green_pixel(r, g, b):
+                        has_dark_or_green = True
+            if sampled > 0 and has_dark_or_green and (valid / float(sampled)) >= 0.80:
+                bar_rows.append(y)
+        return bar_rows
+
+    def calc_exp_bar_percentage(self, img: Image.Image, bar_rows: Optional[List[int]] = None) -> Optional[float]:
+        """
+        Measures the green EXP fill width across the bottom bar (0.0% to 100.0%).
+        Finds the rightmost contiguous green pixel so centered white '%' text near 50% never truncates readings.
+        """
+        if img is None:
+            return None
+        rgb = img if img.mode == "RGB" else img.convert("RGB")
+        rows = bar_rows if bar_rows is not None else self._locate_exp_bar_rows(rgb)
+        if not rows:
+            return None
+
+        px = rgb.load()
+        w = rgb.width
+        green_cols = [x for x in range(w) if any(self.is_exp_green_pixel(*px[x, y]) for y in rows)]
+        if not green_cols:
+            return 0.0
+
+        green_set = set(green_cols)
+        max_x = -1
+        for x in reversed(green_cols):
+            if (x - 1 in green_set) or (x - 2 in green_set):
+                max_x = x
+                break
+        if max_x < 0:
+            return 0.0
+        return max(0.0, min(100.0, ((max_x + 1) / float(w)) * 100.0))
+
+    def read_exp_percentage(
+        self,
+        client_img: Optional[Image.Image] = None,
+        ocr_engine=None,
+        use_ocr: bool = True
+    ) -> Tuple[Optional[float], str]:
+        """
+        Reads current EXP percentage using bottom green bar fill and optional bottom-center OCR verification.
+        Returns (exp_pct, source_tag).
+        """
+        work_img = client_img
+        if work_img is None:
+            bounds = getattr(self.wm, "client_rect", None)
+            if bounds and hasattr(self.screen, "capture_roi"):
+                _, _, cw, ch = bounds
+                if cw >= 200 and ch >= 100:
+                    strip_h = min(26, ch)
+                    work_img = self.screen.capture_roi(0, max(0, ch - strip_h), cw, strip_h)
+            if work_img is None:
+                work_img = self.screen.capture_client()
+
+        if work_img is None:
+            return None, "not_found"
+
+        rgb = work_img if work_img.mode == "RGB" else work_img.convert("RGB")
+        bar_rows = self._locate_exp_bar_rows(rgb)
+        bar_pct = self.calc_exp_bar_percentage(rgb, bar_rows=bar_rows)
+        if bar_pct is None:
+            return None, "not_found"
+
+        final_pct = bar_pct
+        source = "Bar"
+
+        if use_ocr and ocr_engine is not None and bar_rows:
+            w, h = rgb.size
+            cx = w // 2
+            x1 = max(0, cx - 75)
+            x2 = min(w, cx + 75)
+            y1 = max(0, min(bar_rows) - 3)
+            y2 = min(h, max(bar_rows) + 4)
+            if x2 > x1 and y2 > y1:
+                ocr_val = ocr_engine.read_exp_percentage(rgb.crop((x1, y1, x2, y2)))
+                if ocr_val is not None and abs(ocr_val - bar_pct) <= 8.0:
+                    final_pct = ocr_val
+                    source = "OCR+Bar"
+
+        with self._lock:
+            self.current_exp_pct = final_pct
+            self.current_exp_source = source
+        return final_pct, source
 
     def calc_bar_percentage(self, img: Image.Image, box: Dict[str, int], is_filled_fn: Callable[[int, int, int], bool]) -> float:
         """
@@ -376,5 +495,17 @@ class PotController:
             except Exception as e:
                 # Log non-fatal error and retry
                 time.sleep(0.3)
+
+            if self.on_exp_check_callback is not None:
+                try:
+                    exp_cfg = self.config.get("exp_guard", {}) or {}
+                    if exp_cfg.get("enabled", False):
+                        exp_iv = max(0.5, float(exp_cfg.get("check_interval_sec", 2.0)))
+                        now_exp = time.time()
+                        if now_exp - self._last_exp_check_time >= exp_iv:
+                            self._last_exp_check_time = now_exp
+                            self.on_exp_check_callback()
+                except Exception:
+                    pass
 
             time.sleep(interval)

@@ -7,8 +7,9 @@ Supports customizable bounding box areas for:
 Strictly enforces dropping ONLY on empty slots (never stacks).
 """
 
+import threading
 import time
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 from PIL import Image
 
 from skill_controller import SkillController
@@ -33,6 +34,72 @@ class FarmerBot:
         self.session_items_sold: int = 0
         self.log_callback: Optional[Callable[[str], None]] = None
         self.on_death_callback: Optional[Callable[[], None]] = None
+        self.on_exp_limit_callback: Optional[Callable[[float, float, str], None]] = None
+        self._exp_lock = threading.Lock()
+        self._exp_hit_count: int = 0
+        self._exp_triggered: bool = False
+        self._last_exp_guard_time: float = 0.0
+        self.pots.on_exp_check_callback = self.check_exp_guard
+
+    def reset_exp_guard(self) -> None:
+        with self._exp_lock:
+            self._exp_hit_count = 0
+            self._exp_triggered = False
+            self._last_exp_guard_time = 0.0
+
+    def check_exp_guard(self, client_img=None, force_enable: bool = False) -> bool:
+        """
+        Checks current EXP% against exp_guard.max_exp_pct (with 2-hit anti-glitch confirmation).
+        Stops macro (and optionally closes game window) if limit is reached. Returns True when triggered.
+        """
+        with self._exp_lock:
+            if self._exp_triggered:
+                return True
+            exp_cfg = self.config.get("exp_guard", {}) or {}
+            if not force_enable and not exp_cfg.get("enabled", False):
+                return False
+
+            now = time.time()
+            interval = max(0.5, float(exp_cfg.get("check_interval_sec", 2.0)))
+            if now - self._last_exp_guard_time < interval:
+                return False
+            self._last_exp_guard_time = now
+
+            exp_pct, source = self.pots.read_exp_percentage(
+                client_img=client_img,
+                ocr_engine=self.ocr,
+                use_ocr=bool(exp_cfg.get("use_ocr_fallback", True))
+            )
+            if exp_pct is None:
+                return False
+
+            max_exp = float(exp_cfg.get("max_exp_pct", 90.0))
+            if exp_pct >= max_exp:
+                self._exp_hit_count += 1
+                self.log(
+                    f"⚠️ [EXP GUARD] Terdeteksi EXP {exp_pct:.2f}% >= batas {max_exp:.1f}% "
+                    f"[{source}] (Konfirmasi {self._exp_hit_count}/2)"
+                )
+                if self._exp_hit_count < 2:
+                    return False
+
+                self._exp_triggered = True
+                action = str(exp_cfg.get("action", "stop_and_close"))
+                self.log(
+                    f"🛑 [EXP GUARD TRIGGERED] EXP {exp_pct:.2f}% mencapai batas {max_exp:.1f}%! "
+                    f"Aksi: {'Stop Makro & Tutup Game' if action == 'stop_and_close' else 'Stop Makro Saja'}."
+                )
+                self.is_running = False
+                self.skills.stop()
+                self.pots.stop()
+                if self.on_exp_limit_callback:
+                    self.on_exp_limit_callback(exp_pct, max_exp, action)
+                elif action == "stop_and_close":
+                    self.wm.close_window()
+                return True
+            else:
+                self._exp_hit_count = 0
+                return False
 
     def log(self, message: str) -> None:
         formatted = f"[FarmerBot] {message}"
@@ -283,6 +350,19 @@ class FarmerBot:
                 self.log(f"ℹ️ [Popup Guard] Tidak ada popup yang cocok terdeteksi di layar (Threshold: {th:.2f}). Esc tidak ditekan agar Storage tidak tertutup.")
             return False
 
+    def _get_active_blacklist_icons(self, section_key: str, bl_dir) -> Tuple[bool, List, Set[str], int]:
+        """Returns (blacklist_enabled, active_icons, disabled_names, total_icons_count) for a blacklist section."""
+        cfg = self.config.get(section_key, {}) or {}
+        blacklist_enabled = bool(cfg.get("blacklist_enabled", True))
+        disabled_items = set(cfg.get("disabled_items", []) or [])
+        all_icons = (
+            self.matcher.list_image_files(bl_dir)
+            if hasattr(self.matcher, "list_image_files")
+            else list(bl_dir.glob("*.png")) + list(bl_dir.glob("*.jpg"))
+        )
+        active_icons = [p for p in all_icons if p.name not in disabled_items]
+        return blacklist_enabled, active_icons, disabled_items, len(all_icons)
+
     # =========================================================================
     # TASK 1: Inventory ke Storage (Simpan ke Gudang dengan Filter Blacklist)
     # =========================================================================
@@ -293,6 +373,7 @@ class FarmerBot:
 
         self.wm.activate_window()
         time.sleep(0.3)
+        self.reset_exp_guard()
 
         if self.config.get("storage_popup", "auto_dismiss", False):
             self.dismiss_storage_popup()
@@ -301,9 +382,13 @@ class FarmerBot:
         cols = inv.get("cols", 6)
         rows = inv.get("rows", 4)
 
-        storage_cfg = self.config.get("storage_deposit", {})
-        blacklist_enabled = storage_cfg.get("blacklist_enabled", True)
-        blacklist_icons = list(self.config.storage_blacklist_dir.glob("*.png")) + list(self.config.storage_blacklist_dir.glob("*.jpg"))
+        blacklist_enabled, blacklist_icons, disabled_items, total_bl_count = self._get_active_blacklist_icons(
+            "storage_deposit", self.config.storage_blacklist_dir
+        )
+        if blacklist_enabled and blacklist_icons:
+            self.log(f"[Blacklist Simpan Gudang] Memuat {len(blacklist_icons)}/{total_bl_count} item blacklist aktif: {[p.stem for p in blacklist_icons]}")
+        elif blacklist_enabled and total_bl_count and not blacklist_icons:
+            self.log("[Blacklist Simpan Gudang] Semua item blacklist dalam daftar sedang dinonaktifkan -> Semua item disimpan ke gudang.")
 
         transferred_count = 0
         next_storage_idx = 0
@@ -333,7 +418,10 @@ class FarmerBot:
                                      self.config.get("rules", "sell_whitelist_match_threshold", 0.50)))
                     if blacklist_enabled and blacklist_icons:
                         is_blacklisted, bl_name, score = self.matcher.match_item_in_whitelist(
-                            slot_crop, whitelist_dir=self.config.storage_blacklist_dir, threshold=th_store
+                            slot_crop,
+                            whitelist_dir=self.config.storage_blacklist_dir,
+                            threshold=th_store,
+                            excluded_names=disabled_items
                         )
                         if round(score, 2) >= round(th_store, 2) or score >= (th_store - 1e-4):
                             is_blacklisted = True
@@ -384,6 +472,7 @@ class FarmerBot:
 
         self.wm.activate_window()
         time.sleep(0.3)
+        self.reset_exp_guard()
 
         if self.config.get("storage_popup", "auto_dismiss", False):
             self.dismiss_storage_popup()
@@ -392,15 +481,13 @@ class FarmerBot:
         cols = store.get("cols", 10)
         rows = store.get("rows", 12)
 
-        withdraw_cfg = self.config.get("storage_withdraw", {})
-        blacklist_enabled = withdraw_cfg.get("blacklist_enabled", True)
-        disabled_items = set(withdraw_cfg.get("disabled_items", []) or [])
-        all_bl_icons = list(self.config.storage_withdraw_blacklist_dir.glob("*.png")) + list(self.config.storage_withdraw_blacklist_dir.glob("*.jpg"))
-        bl_icons = [p for p in all_bl_icons if p.name not in disabled_items]
+        blacklist_enabled, bl_icons, disabled_items, total_bl_count = self._get_active_blacklist_icons(
+            "storage_withdraw", self.config.storage_withdraw_blacklist_dir
+        )
         th_withdraw = float(self.config.get("rules", "storage_withdraw_blacklist_match_threshold", 0.50))
         if blacklist_enabled and bl_icons:
-            self.log(f"[Blacklist Tarik Gudang] Memuat {len(bl_icons)}/{len(all_bl_icons)} item blacklist aktif: {[p.stem for p in bl_icons]} (Threshold: {th_withdraw})")
-        elif blacklist_enabled and all_bl_icons and not bl_icons:
+            self.log(f"[Blacklist Tarik Gudang] Memuat {len(bl_icons)}/{total_bl_count} item blacklist aktif: {[p.stem for p in bl_icons]} (Threshold: {th_withdraw})")
+        elif blacklist_enabled and total_bl_count and not bl_icons:
             self.log("[Blacklist Tarik Gudang] Semua item blacklist dalam daftar sedang dinonaktifkan -> Semua item ditarik.")
 
         withdrawn_count = 0
@@ -476,6 +563,7 @@ class FarmerBot:
 
         self.wm.activate_window()
         time.sleep(0.3)
+        self.reset_exp_guard()
 
         drop_x, drop_y = self.get_merchant_drop_coords()
 
@@ -483,9 +571,16 @@ class FarmerBot:
         cols = inv.get("cols", 6)
         rows = inv.get("rows", 4)
 
-        bl_icons = list(self.config.merchant_blacklist_dir.glob("*.png")) + list(self.config.merchant_blacklist_dir.glob("*.jpg"))
+        blacklist_enabled, bl_icons, disabled_items, total_bl_count = self._get_active_blacklist_icons(
+            "merchant_blacklist", self.config.merchant_blacklist_dir
+        )
         threshold = float(self.config.get("rules", "sell_whitelist_match_threshold", 0.50))
-        self.log(f"[Blacklist Jual NPC] Memuat {len(bl_icons)} item blacklist: {[p.stem for p in bl_icons]} (Threshold: {threshold})")
+        if blacklist_enabled and bl_icons:
+            self.log(f"[Blacklist Jual NPC] Memuat {len(bl_icons)}/{total_bl_count} item blacklist aktif: {[p.stem for p in bl_icons]} (Threshold: {threshold})")
+        elif blacklist_enabled and total_bl_count and not bl_icons:
+            self.log("[Blacklist Jual NPC] Semua item blacklist dalam daftar sedang dinonaktifkan -> Semua item dijual.")
+        elif not blacklist_enabled:
+            self.log("[Blacklist Jual NPC] Blacklist dinonaktifkan -> Semua item dijual.")
         sold_count = 0
 
         try:
@@ -508,9 +603,12 @@ class FarmerBot:
                     # 2. Cek apakah item masuk BLACKLIST JUAL NPC (Item yang TIDAK dijual)
                     is_blacklisted = False
                     bl_name = None
-                    if bl_icons:
+                    if blacklist_enabled and bl_icons:
                         is_blacklisted, bl_name, score = self.matcher.match_item_in_whitelist(
-                            slot_crop, whitelist_dir=self.config.merchant_blacklist_dir, threshold=threshold
+                            slot_crop,
+                            whitelist_dir=self.config.merchant_blacklist_dir,
+                            threshold=threshold,
+                            excluded_names=disabled_items
                         )
                         # Toleransi: jika skor sama dengan threshold (misal 0.70 == 0.70) atau lebih -> JANGAN DIJUAL
                         if round(score, 2) >= round(threshold, 2) or score >= (threshold - 1e-4):
@@ -584,12 +682,11 @@ class FarmerBot:
 
         self.wm.activate_window()
         time.sleep(0.3)
+        self.reset_exp_guard()
 
         inv = self.config.get("inventory")
         cols = inv.get("cols", 6)
         rows = inv.get("rows", 4)
-        storage_cfg = self.config.get("storage_deposit", {})
-        blacklist_enabled = storage_cfg.get("blacklist_enabled", True)
 
         skill_cfg = self.config.get("auto_skill", {})
         if skill_cfg.get("enabled", True) and skill_cfg.get("sync_with_auto_hunt", True):
@@ -627,16 +724,17 @@ class FarmerBot:
                         self.on_death_callback()
                     return
 
+                if self.check_exp_guard(client_img=client_img):
+                    return
+
                 # 0b. Popup Guard: Cek & tutup popup modal (Notice, Quiz, Raffle) yang menghalangi
                 if self.config.get("storage_popup", "auto_dismiss", False):
                     if self.dismiss_storage_popup(client_img=client_img):
                         # Ambil tangkapan layar baru setelah popup ditutup
                         client_img = self.screen.capture_client()
 
-                blacklist_icons = (
-                    self.matcher.list_image_files(self.config.storage_blacklist_dir)
-                    if hasattr(self.matcher, "list_image_files")
-                    else list(self.config.storage_blacklist_dir.glob("*.png")) + list(self.config.storage_blacklist_dir.glob("*.jpg"))
+                blacklist_enabled, blacklist_icons, disabled_items, _ = self._get_active_blacklist_icons(
+                    "storage_deposit", self.config.storage_blacklist_dir
                 )
 
                 items_to_transfer = []
@@ -659,7 +757,10 @@ class FarmerBot:
                                          self.config.get("rules", "sell_whitelist_match_threshold", 0.50)))
                         if blacklist_enabled and blacklist_icons:
                             is_blacklisted, bl_name, sc = self.matcher.match_item_in_whitelist(
-                                slot_crop, whitelist_dir=self.config.storage_blacklist_dir, threshold=th_hunt
+                                slot_crop,
+                                whitelist_dir=self.config.storage_blacklist_dir,
+                                threshold=th_hunt,
+                                excluded_names=disabled_items
                             )
                             if round(sc, 2) >= round(th_hunt, 2) or sc >= (th_hunt - 1e-4):
                                 is_blacklisted = True
@@ -735,6 +836,8 @@ class FarmerBot:
                             self.pots.stop()
                             if hasattr(self, 'on_death_callback') and self.on_death_callback:
                                 self.on_death_callback()
+                            return
+                        if self.check_exp_guard(client_img=chk_img):
                             return
                         # Cek Popup Guard
                         if self.config.get("storage_popup", "auto_dismiss", False):
@@ -983,6 +1086,7 @@ class FarmerBot:
 
         self.wm.activate_window()
         time.sleep(0.3)
+        self.reset_exp_guard()
 
         # 0. Safety Guard & Auto Camera Alignment
         if do_align:
@@ -1099,3 +1203,187 @@ class FarmerBot:
             except Exception:
                 pass
             self.log(f"🏁 Otomasi Selesai. Total siklus: {cycle}, Ditarik: {total_withdrawn}, Terjual: {total_sold}.")
+
+    # =========================================================================
+    # TASK 6: Auto Vending (Pasang Item Tas ke Toko Personal Vendor)
+    # =========================================================================
+    def _wait_for_vending_prompt(self, timeout_sec: float = 0.45) -> bool:
+        """Polls rapidly until Tantra's 'Message' prompt (amount or Rupiah) appears."""
+        deadline = time.time() + timeout_sec
+        while time.time() < deadline:
+            if not self._wait_if_paused():
+                return False
+            img = self.screen.capture_client()
+            if img is not None and self.matcher.detect_sell_popup(img):
+                time.sleep(0.02)
+                return True
+            time.sleep(0.03)
+        return True
+
+    def _resolve_vendor_button_coords(self, client_img: Image.Image, v_cfg: dict) -> Tuple[int, int]:
+        """Resolves clickable center coordinates of the 'Vendor' button inside Inventory."""
+        vx = int(v_cfg.get("vendor_btn_x", 0) or 0)
+        vy = int(v_cfg.get("vendor_btn_y", 0) or 0)
+        if vx > 0 and vy > 0:
+            return vx, vy
+
+        matched = self.matcher.detect_vendor_button(client_img) if client_img is not None else None
+        if matched is not None:
+            return int(matched[0]), int(matched[1])
+
+        inv = self.config.get("inventory", {}) or {}
+        inv_x2 = int(inv.get("x2", 240))
+        inv_y1 = int(inv.get("y1", 289))
+        return max(10, inv_x2 + 6), max(10, inv_y1 - 60)
+
+    def run_auto_vending(self) -> int:
+        """
+        Opens Inventory -> clicks Vendor -> iterates configured inventory items at item-transfer speed:
+        - Skips unregistered / disabled / zero-price items.
+        - Single items: clicks item -> types Rupiah price -> Enter.
+        - Bulk items: clicks item -> types quantity -> Enter -> types Rupiah price -> Enter.
+        Stops automatically once max vendor quota is reached (24 slots SETA Off, 48 slots SETA On).
+        Returns number of items placed in Vendor.
+        """
+        v_cfg = self.config.get("auto_vending", {}) or {}
+        seta_on = bool(v_cfg.get("seta_enabled", False))
+        max_slots = 48 if seta_on else 24
+        threshold = float(v_cfg.get("match_threshold", 0.65))
+        inv_key = str(v_cfg.get("inventory_key", "i")).strip().lower() or "i"
+        auto_open_inv = bool(v_cfg.get("auto_open_inventory", True))
+
+        sp = max(1, min(10, int(self.config.get("delays", "speed_level", 5) or 5)))
+        post_delay = float(self.config.get("delays", "post_action_delay_sec", max(0.02, 0.25 - (sp - 1) * 0.025)))
+        prompt_timeout = max(0.25, 0.52 - (sp - 1) * 0.03)
+        enter_hold = max(0.015, 0.045 - (sp - 1) * 0.0033)
+        enter_post = max(0.015, 0.04 - (sp - 1) * 0.0028)
+
+        items_meta = v_cfg.get("items", {}) or {}
+        all_icons = (
+            self.matcher.list_image_files(self.config.vending_items_dir)
+            if hasattr(self.matcher, "list_image_files")
+            else list(self.config.vending_items_dir.glob("*.png")) + list(self.config.vending_items_dir.glob("*.jpg"))
+        )
+
+        active_by_stem: Dict[str, Dict] = {}
+        excluded_names: Set[str] = set()
+        for p in all_icons:
+            meta = items_meta.get(p.name, {})
+            is_on = bool(meta.get("enabled", True))
+            price = int(meta.get("price", 0) or 0)
+            if is_on and price > 0:
+                active_by_stem[p.stem] = meta
+            else:
+                excluded_names.add(p.name)
+
+        if not active_by_stem:
+            self.log("⚠️ [Auto Vending] Tidak ada item aktif dengan harga (> 0) yang terdaftar. Silakan atur item di tab Auto Vending.")
+            return 0
+
+        self.is_running = True
+        self.input.reset_abort()
+        self.log(
+            f"🏪 Memulai AUTO VENDING ({len(active_by_stem)}/{len(all_icons)} item aktif | "
+            f"Kuota: {max_slots} slot [{'SETA ON' if seta_on else 'SETA OFF'}] | Speed: Lv.{sp})."
+        )
+
+        self.wm.activate_window()
+        time.sleep(0.2)
+
+        slots_filled = 0
+        try:
+            client_img = self.screen.capture_client()
+            inv_open = bool(client_img is not None and self.matcher.detect_inventory_open(client_img))
+            if not inv_open and auto_open_inv:
+                self.log(f"🎒 [Auto Vending] Window Inventory belum terbuka. Menekan '{inv_key.upper()}'...")
+                self.input.press_key(inv_key)
+                time.sleep(0.35)
+                client_img = self.screen.capture_client()
+
+            vendor_open = bool(client_img is not None and self.matcher.detect_vendor_window_open(client_img))
+            if not vendor_open:
+                vx, vy = self._resolve_vendor_button_coords(client_img, v_cfg)
+                self.log(f"🏪 [Auto Vending] Mengeklik tombol Vendor di ({vx}, {vy})...")
+                self.input.click(vx, vy, fast=True)
+                time.sleep(0.35)
+
+                check_open = self.screen.capture_client()
+                if check_open is not None and not self.matcher.detect_vendor_window_open(check_open):
+                    time.sleep(0.25)
+
+            inv = self.config.get("inventory", {}) or {}
+            cols = int(inv.get("cols", 6))
+            rows = int(inv.get("rows", 4))
+
+            # Single screenshot scan of all Inventory slots before dispatching actions
+            scan_img = self.screen.capture_client()
+            if scan_img is None:
+                self.log("⚠️ [Auto Vending] Gagal menangkap layar Inventory.")
+                return 0
+
+            for r in range(rows):
+                for c in range(cols):
+                    if not self._wait_if_paused():
+                        self.log("🏪 [Auto Vending] Dihentikan oleh user.")
+                        return slots_filled
+                    if slots_filled >= max_slots:
+                        self.log(f"🏁 [Auto Vending] Kuota maksimal {max_slots} slot Vendor tercapai!")
+                        return slots_filled
+
+                    slot_idx = (r * cols) + c + 1
+                    slot_crop = self.get_inventory_slot_crop(scan_img, c, r)
+
+                    if self.matcher.is_slot_empty(slot_crop):
+                        continue
+
+                    is_match, item_stem, score = self.matcher.match_item_in_whitelist(
+                        slot_crop,
+                        whitelist_dir=self.config.vending_items_dir,
+                        threshold=threshold,
+                        excluded_names=excluded_names
+                    )
+                    if round(score, 2) >= round(threshold, 2) or score >= (threshold - 1e-4):
+                        if item_stem in active_by_stem:
+                            is_match = True
+
+                    if not is_match or item_stem not in active_by_stem:
+                        self.log(f"⏭️ [Auto Vending] Slot #{slot_idx}: Tidak cocok item terdaftar ({score:.2f}) -> Skip.")
+                        continue
+
+                    meta = active_by_stem[item_stem]
+                    item_type = str(meta.get("item_type", "single")).lower()
+                    qty = max(1, int(meta.get("qty", 1) or 1))
+                    price = max(1, int(meta.get("price", 1) or 1))
+
+                    slot_cx, slot_cy = self.get_inventory_slot_coords(c, r)
+                    self.input.click(slot_cx, slot_cy, fast=True)
+
+                    if not self._wait_for_vending_prompt(prompt_timeout):
+                        return slots_filled
+
+                    if item_type == "bulk":
+                        self.input.clear_and_type_number(qty)
+                        self.input.press_key("enter", hold_sec=enter_hold, post_sec=enter_post)
+                        if not self._wait_for_vending_prompt(prompt_timeout):
+                            return slots_filled
+
+                    self.input.clear_and_type_number(price)
+                    self.input.press_key("enter", hold_sec=enter_hold, post_sec=enter_post)
+                    slots_filled += 1
+
+                    kind_str = f"Bulk x{qty}" if item_type == "bulk" else "Single"
+                    self.log(
+                        f"✅ [Auto Vending] Slot #{slot_idx}: '{item_stem}' ({kind_str}) "
+                        f"@ {price:,} Rp -> Vendor {slots_filled}/{max_slots}"
+                    )
+                    if post_delay > 0:
+                        time.sleep(post_delay)
+
+            self.log(f"🏁 [Auto Vending] Selesai! {slots_filled}/{max_slots} slot Vendor berhasil diisi.")
+        except InterruptedError:
+            self.log("🛑 [Auto Vending] Dibatalkan oleh user.")
+        except Exception as e:
+            self.log(f"❌ [Auto Vending] Error: {e}")
+        finally:
+            self.is_running = False
+        return slots_filled

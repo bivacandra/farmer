@@ -17,6 +17,10 @@ TantraFarmer_Profile_*.zip
 assets/skills/skill_*.png
 assets/skills/buff_*.png
 
+# User captured vending items
+assets/vending_items/*.png
+assets/vending_items/*.jpg
+
 # Local config & user popup templates
 assets/storage_popups/Notice_2.png
 config.json

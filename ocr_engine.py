@@ -141,3 +141,65 @@ class OCREngine:
         item_name = self.parse_item_name(raw_text)
         quantity = self.parse_quantity(raw_text)
         return item_name, quantity
+
+    def read_exp_percentage(self, exp_center_img: Image.Image) -> Optional[float]:
+        """
+        Reads EXP percentage text (e.g. '1.66%' or '89.45%') from the bottom-center crop.
+        Filters neutral bright white text against black bar background, upscales 3x, and parses '%'.
+        """
+        if exp_center_img is None or (not HAS_PYTESSERACT and not HAS_EASYOCR):
+            return None
+
+        try:
+            rgb = exp_center_img.convert("RGB")
+            w, h = rgb.size
+            if w <= 0 or h <= 0:
+                return None
+
+            # Isolate crisp white EXP digits on pure black bar (black glyphs on white bg)
+            mask = Image.new("L", (w, h), 255)
+            src_px = rgb.load()
+            dst_px = mask.load()
+            for y in range(h):
+                for x in range(w):
+                    r, g, b = src_px[x, y]
+                    lo, hi = min(r, g, b), max(r, g, b)
+                    if lo >= 150 and (hi - lo) <= 85:
+                        dst_px[x, y] = 0
+
+            upscaled = mask.resize((w * 3, h * 3), Image.Resampling.BICUBIC)
+            candidates = []
+
+            if HAS_PYTESSERACT:
+                for psm in (7, 6):
+                    try:
+                        txt = pytesseract.image_to_string(
+                            upscaled,
+                            config=f"--psm {psm} -c tessedit_char_whitelist=0123456789.%"
+                        )
+                        if txt.strip():
+                            candidates.append(txt.strip())
+                    except Exception:
+                        pass
+
+            if not candidates and HAS_EASYOCR:
+                try:
+                    if self._easyocr_reader is None:
+                        self._easyocr_reader = easyocr.Reader(["en"], gpu=False)
+                    import numpy as np
+                    results = self._easyocr_reader.readtext(np.array(upscaled), allowlist="0123456789.%")
+                    if results:
+                        candidates.append(" ".join(res[1] for res in results))
+                except Exception:
+                    pass
+
+            for raw in candidates:
+                m = re.search(r'(\d{1,3}(?:\.\d{1,2})?)\s*%', raw) or re.search(r'(\d{1,3}\.\d{1,2})', raw)
+                if m:
+                    val = float(m.group(1))
+                    if 0.0 <= val <= 100.0:
+                        return val
+        except Exception:
+            pass
+
+        return None

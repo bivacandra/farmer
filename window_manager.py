@@ -4,7 +4,9 @@ Handles window finding, client coordinate conversion, and window focusing on Win
 using native ctypes.windll.user32 (100% built-in, zero external dependencies).
 """
 
+import os
 import sys
+import time
 from typing import List, Optional, Tuple
 
 if sys.platform == "win32":
@@ -231,3 +233,54 @@ class WindowManager:
             abs_y = int(origin_y + rel_y)
             return abs_x, abs_y
         return rel_x, rel_y
+
+    def close_window(self) -> bool:
+        """Closes the target game window gracefully (WM_CLOSE), falling back to TerminateProcess."""
+        if sys.platform != "win32":
+            print("[WindowManager] Non-Windows platform. Emulated close_window.")
+            return True
+        if not self.hwnd:
+            self.find_window()
+        if not self.hwnd:
+            print("[WindowManager] Cannot close: game window not found.")
+            return False
+
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            hwnd = self.hwnd
+
+            pid = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            target_pid = int(pid.value)
+
+            # Ignore own Python process just in case
+            if target_pid == os.getpid():
+                print("[WindowManager] Refusing to close own macro process.")
+                return False
+
+            WM_CLOSE = 0x0010
+            user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+
+            deadline = time.time() + 1.2
+            while time.time() < deadline:
+                if not user32.IsWindow(hwnd):
+                    self.hwnd = None
+                    return True
+                time.sleep(0.15)
+
+            # Force terminate if game shows exit confirmation prompt or blocks WM_CLOSE
+            if target_pid > 0:
+                PROCESS_TERMINATE = 0x0001
+                h_proc = kernel32.OpenProcess(PROCESS_TERMINATE, False, target_pid)
+                if h_proc:
+                    try:
+                        kernel32.TerminateProcess(h_proc, 0)
+                    finally:
+                        kernel32.CloseHandle(h_proc)
+                self.hwnd = None
+                return True
+        except Exception as e:
+            print(f"[WindowManager] Error closing game window: {e}")
+        return False

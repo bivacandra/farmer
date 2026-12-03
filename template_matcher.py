@@ -130,7 +130,8 @@ class TemplateMatcher:
         self,
         haystack: Image.Image,
         needle: Image.Image,
-        threshold: float = 0.8
+        threshold: float = 0.8,
+        step: int = 4
     ) -> Optional[Tuple[int, int, float]]:
         """
         Finds needle inside haystack.
@@ -147,12 +148,11 @@ class TemplateMatcher:
                 return None
 
             needle_rgb = needle.convert("RGB")
-            step = 4
             best_score = 0.0
             best_pos = None
 
-            for y in range(0, hh - nh + 1, step):
-                for x in range(0, hw - nw + 1, step):
+            for y in range(0, hh - nh + 1, max(1, step)):
+                for x in range(0, hw - nw + 1, max(1, step)):
                     patch = haystack.crop((x, y, x + nw, y + nh)).convert("RGB")
                     diff = ImageChops.difference(patch, needle_rgb)
                     stat = ImageStat.Stat(diff)
@@ -165,6 +165,90 @@ class TemplateMatcher:
             if best_score >= threshold and best_pos:
                 return best_pos[0], best_pos[1], best_score
             return None
+
+    def _find_template_file(
+        self,
+        search_img: Image.Image,
+        tpl_path: Path,
+        threshold: float = 0.70,
+        step: int = 4
+    ) -> Optional[Tuple[int, int, float]]:
+        """Finds template image file inside search_img using cached CV2 or PIL fallback."""
+        if not tpl_path.exists() or search_img is None:
+            return None
+        try:
+            if HAS_CV2:
+                hay_cv = self._pil_to_cv2(search_img)
+                need_cv = self._get_cached_cv2(tpl_path)
+                return self._match_cv2_arrays(hay_cv, need_cv, threshold=threshold)
+            needle = self._get_cached_pil(tpl_path)
+            return self.match_template_in_image(search_img, needle, threshold=threshold, step=step) if needle else None
+        except Exception as e:
+            print(f"[TemplateMatcher] Error matching template {tpl_path.name}: {e}")
+            return None
+
+    def _verify_pil_bright_iou(
+        self,
+        haystack: Image.Image,
+        needle: Image.Image,
+        cx: int,
+        cy: int,
+        min_luma: int = 150,
+        min_iou: float = 0.60
+    ) -> bool:
+        """Verifies bright text/border pixel overlap around a PIL match center."""
+        nw, nh = needle.size
+        x1 = max(0, cx - nw // 2)
+        y1 = max(0, cy - nh // 2)
+        patch = haystack.crop((x1, y1, x1 + nw, y1 + nh)).convert("RGB")
+        n_rgb = needle.convert("RGB")
+        p_pts = {(x, y) for y in range(nh) for x in range(nw) if min(patch.getpixel((x, y))) >= min_luma}
+        n_pts = {(x, y) for y in range(nh) for x in range(nw) if min(n_rgb.getpixel((x, y))) >= min_luma}
+        return self._match_pattern_iou(p_pts, n_pts) >= min_iou
+
+    def detect_vendor_button(self, client_img: Image.Image, threshold: float = 0.85) -> Optional[Tuple[int, int, float]]:
+        """Locates the 'Vendor' button inside the open Tantra Inventory window."""
+        tpl_path = self.templates_dir / "btn_vendor.png"
+        if not tpl_path.exists() or client_img is None:
+            return None
+        if HAS_CV2:
+            return self._find_template_file(client_img, tpl_path, threshold=threshold)
+        needle = self._get_cached_pil(tpl_path)
+        if needle is None:
+            return None
+        res = self.match_template_in_image(client_img, needle, threshold=threshold, step=2)
+        if res is None:
+            return None
+        if not self._verify_pil_bright_iou(client_img, needle, res[0], res[1], min_luma=175, min_iou=0.55):
+            return None
+        return res
+
+    def _detect_tab_title_window(self, client_img: Image.Image, tpl_filename: str, threshold: float = 0.72) -> bool:
+        """Detects an open in-game panel by matching its silver/white tab title bar."""
+        tpl_path = self.templates_dir / tpl_filename
+        if not tpl_path.exists() or client_img is None:
+            return False
+        if HAS_CV2:
+            return self._find_template_file(client_img, tpl_path, threshold=threshold) is not None
+        needle = self._get_cached_pil(tpl_path)
+        if needle is None:
+            return False
+        res = self.match_template_in_image(client_img, needle, threshold=0.88, step=2)
+        if res is None:
+            return False
+        return self._verify_pil_bright_iou(client_img, needle, res[0], res[1], min_luma=150, min_iou=0.65)
+
+    def detect_vendor_window_open(self, client_img: Image.Image, threshold: float = 0.72) -> bool:
+        """Checks whether the 'My personal store' (Vendor) window is currently open."""
+        return self._detect_tab_title_window(client_img, "vendor_window_title.png", threshold=threshold)
+
+    def detect_inventory_open(self, client_img: Image.Image, threshold: float = 0.72) -> bool:
+        """Checks whether the Inventory window is currently open (Inventory tab header or Vendor button)."""
+        if client_img is None:
+            return False
+        if self._detect_tab_title_window(client_img, "inventory_window_title.png", threshold=threshold):
+            return True
+        return self.detect_vendor_button(client_img) is not None
 
     def detect_sell_popup(self, client_img: Image.Image) -> bool:
         """

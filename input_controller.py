@@ -80,22 +80,30 @@ class InputController:
         self.move_to(rel_x, rel_y)
         self._sleep(duration)
 
-    def click(self, rel_x: int, rel_y: int) -> None:
-        """Performs left click at coordinate."""
-        self.move_to(rel_x, rel_y)
-        self._sleep(0.05)
+    def click(self, rel_x: int, rel_y: int, fast: bool = False) -> None:
+        """Performs left click at coordinate (scales settle/hold by speed_level when fast=True)."""
+        if fast:
+            sp = max(1, min(10, int(self.config.get("delays", "speed_level", 5) or 5)))
+            hold_sec = max(0.012, 0.05 - (sp - 1) * 0.0042)
+            post_sec = max(0.015, 0.08 - (sp - 1) * 0.0072)
+        else:
+            hold_sec = 0.05
+            post_sec = self.delays.get("click_delay_sec", 0.1)
+
+        self.move_to(rel_x, rel_y, smooth=not fast)
+        self._sleep(hold_sec)
         if sys.platform == "win32":
             import ctypes
             ctypes.windll.user32.mouse_event(0x0002, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTDOWN
-            self._sleep(0.05)
+            self._sleep(hold_sec)
             ctypes.windll.user32.mouse_event(0x0004, 0, 0, 0, 0)  # MOUSEEVENTF_LEFTUP
         elif HAS_DIRECT_INPUT:
             pydirectinput.mouseDown()
-            self._sleep(0.05)
+            self._sleep(hold_sec)
             pydirectinput.mouseUp()
         elif HAS_PYAUTOGUI:
             pyautogui.click()
-        self._sleep(self.delays.get("click_delay_sec", 0.1))
+        self._sleep(post_sec)
 
     def drag_and_drop(self, start_x: int, start_y: int, end_x: int, end_y: int, duration: float = None) -> None:
         """
@@ -176,7 +184,7 @@ class InputController:
 
         self._sleep(post_delay)
 
-    def press_key(self, key_name: str) -> None:
+    def press_key(self, key_name: str, hold_sec: float = 0.05, post_sec: float = 0.04) -> None:
         """Sends key press (e.g. 'enter', 'esc', 'f1', '1')."""
         key_lower = key_name.lower().strip()
         # Direct window message for ESC to prevent triggering global hotkeys or focus loss
@@ -198,21 +206,22 @@ class InputController:
         try:
             if HAS_DIRECT_INPUT:
                 pydirectinput.keyDown(key_lower)
-                time.sleep(0.05)
+                time.sleep(hold_sec)
                 pydirectinput.keyUp(key_lower)
             elif HAS_PYAUTOGUI:
                 pyautogui.keyDown(key_lower)
-                time.sleep(0.05)
+                time.sleep(hold_sec)
                 pyautogui.keyUp(key_lower)
         except Exception:
             if HAS_PYAUTOGUI:
                 try:
                     pyautogui.keyDown(key_lower)
-                    time.sleep(0.05)
+                    time.sleep(hold_sec)
                     pyautogui.keyUp(key_lower)
                 except Exception:
                     pass
-        time.sleep(0.04)
+        if post_sec > 0:
+            time.sleep(post_sec)
 
     def key_down(self, key_name: str) -> None:
         """Sends key down event."""
@@ -302,3 +311,23 @@ class InputController:
                     raise InterruptedError("Operation aborted.")
                 pyautogui.scroll(-1)
                 time.sleep(0.025)
+
+    def clear_and_type_number(self, value: int, backspaces: int = 2) -> None:
+        """
+        Clears Tantra's pre-filled '0_' input box using backspace and types digits one by one.
+        Timing adapts cleanly to delays.speed_level (1..10) for fast execution.
+        """
+        sp = max(1, min(10, int(self.config.get("delays", "speed_level", 5) or 5)))
+        hold_sec = max(0.012, 0.04 - (sp - 1) * 0.0031)
+        post_sec = max(0.012, 0.035 - (sp - 1) * 0.0025)
+
+        digits = str(max(0, int(value)))
+        for _ in range(max(1, backspaces)):
+            if self.is_aborted:
+                raise InterruptedError("Operation aborted.")
+            self.press_key("backspace", hold_sec=hold_sec, post_sec=post_sec)
+
+        for ch in digits:
+            if self.is_aborted:
+                raise InterruptedError("Operation aborted.")
+            self.press_key(ch, hold_sec=hold_sec, post_sec=post_sec)

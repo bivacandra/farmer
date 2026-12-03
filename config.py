@@ -3,13 +3,14 @@ Config manager for Tantra Farmer Macro.
 Loads and saves configuration parameters from config.json.
 """
 
+import copy
 import json
 import os
 import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "v1.5.11"
+APP_VERSION = "v1.6.0"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "ui": {
@@ -65,11 +66,19 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "drop_target_y": 450
     },
     "storage_deposit": {
-        "blacklist_enabled": True
+        "blacklist_enabled": True,
+        "disabled_items": [],
+        "item_order": []
     },
     "storage_withdraw": {
         "blacklist_enabled": True,
-        "disabled_items": []
+        "disabled_items": [],
+        "item_order": []
+    },
+    "merchant_blacklist": {
+        "blacklist_enabled": True,
+        "disabled_items": [],
+        "item_order": []
     },
     "storage_popup": {
         "click_x": 85,
@@ -183,6 +192,23 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "key": "1",
             "cooldown_sec": 10.0
         }
+    },
+    "exp_guard": {
+        "enabled": False,
+        "max_exp_pct": 90.0,
+        "action": "stop_and_close",
+        "check_interval_sec": 2.0,
+        "use_ocr_fallback": True
+    },
+    "auto_vending": {
+        "seta_enabled": False,
+        "match_threshold": 0.65,
+        "auto_open_inventory": True,
+        "inventory_key": "i",
+        "vendor_btn_x": 0,
+        "vendor_btn_y": 0,
+        "item_order": [],
+        "items": {}
     }
 }
 
@@ -210,16 +236,16 @@ class Config:
                 with open(self.config_path, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
                     # Merge with defaults for any missing keys
-                    merged = dict(DEFAULT_CONFIG)
+                    merged = copy.deepcopy(DEFAULT_CONFIG)
                     for k, v in loaded.items():
-                        if isinstance(v, dict) and k in merged:
+                        if isinstance(v, dict) and k in merged and isinstance(merged[k], dict):
                             merged[k].update(v)
                         else:
                             merged[k] = v
                     return merged
             except Exception as e:
                 print(f"[Config] Error loading {self.config_path}: {e}. Using defaults.")
-        return dict(DEFAULT_CONFIG)
+        return copy.deepcopy(DEFAULT_CONFIG)
 
     def save(self) -> bool:
         try:
@@ -299,5 +325,11 @@ class Config:
     @property
     def templates_dir(self) -> Path:
         p = self.assets_dir / "templates"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def vending_items_dir(self) -> Path:
+        p = self.assets_dir / "vending_items"
         p.mkdir(parents=True, exist_ok=True)
         return p

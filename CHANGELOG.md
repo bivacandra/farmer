@@ -5,6 +5,26 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.6.0] - 2026-12-03
+
+### 🟢 Added
+- **Auto Vending Toko Personal (Resolve #35)**:
+  - Menambahkan tab baru **🏪 Auto Vending** beserta Mode Operasi **Auto Vending** di Dashboard, editor konfigurasi per item (**Single** vs **Bulk + Quantity + Harga Rupiah**), toggle aktif/nonaktif per item, ordering (`Top`/`▲`/`▼`), serta kuota otomatis **24 slot (`SETA OFF`)** / **48 slot (`SETA ON`)**.
+  - Otomatis mendeteksi apakah window Inventory sudah terbuka (menekan `i` bila belum terbuka), mengeklik tombol `Vendor` (template matching `btn_vendor.png` + kalibrasi opsional), melewati item tak terdaftar, dan mengetik jumlah/harga dengan kecepatan tersinkron dari slider *Kecepatan Eksekusi* (`speed_level`).
+  - Menambahkan baris **⚡ Aksi Cepat** (`🏪 Jalankan Vending`) di tab Auto Vending.
+- **Anti Naik Level / EXP Guard & Mode `EXP Guard Monitor` (Resolve #34)**:
+  - Menambahkan deteksi otomatis EXP bar hijau di bagian bawah jendela game (didukung verifikasi OCR tengah-bawah bila Tesseract tersedia) dengan konfirmasi 2x beruntun anti salah picu.
+  - Menambahkan kartu konfigurasi **🛡️ ANTI NAIK LEVEL (EXP GUARD)** di tab Auto Pot, indikator EXP live di kartu **Vitals** Dashboard, opsi aksi **`Stop Makro & Tutup Game`** (`WM_CLOSE` + fallback `TerminateProcess`) atau **`Stop Makro Saja`**, serta Mode Operasi khusus **`EXP Guard Monitor`** untuk memantau EXP secara pasif saat memakai Auto Hunt bawaan game.
+- **Shortcut Aksi Cepat di Tab Blacklist Tarik (Resolve #33)**:
+  - Menambahkan tombol **⚡ Aksi Cepat** (`📤 Tarik Gudang` dan `💰 Jual ke NPC`) langsung di tab *Blacklist Tarik* agar user bisa langsung mengeksekusi setelah toggle item tanpa pindah ke Dashboard.
+- **Per-Item ON/OFF & Ordering Seragam untuk Semua Blacklist (Resolve #37)**:
+  - Memperluas switch ON/OFF per item, tombol pengaturan urutan (`Top`/`▲`/`▼`), serta master toggle ke seluruh daftar blacklist (*Blacklist Simpan Gudang*, *Blacklist Tarik Gudang*, dan *Blacklist Jual NPC*) beserta filter `disabled_items` di seluruh mode `FarmerBot`.
+
+### 🐛 Fixed
+- Memperbaiki tampilan badge status item blacklist (`CTkFrame` wrapper + `CTkLabel` transparan) agar teks `Aktif • Tinggal di Gudang` tidak terpotong di tepi sudut.
+
+---
+
 ## [v1.5.11] - 2026-12-02
 
 ### 🐛 Fixed
