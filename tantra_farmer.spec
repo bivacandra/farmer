@@ -61,11 +61,18 @@ hidden_imports = [
     'farmer_bot',
     'input_controller',
     'ocr_engine',
+    'pot_controller',
     'screen',
     'skill_controller',
     'template_matcher',
     'updater',
     'window_manager',
+    'ui_tabs',
+    'ui_tabs.blacklist_hub_tab',
+    'ui_tabs.vending_tab',
+    'ui_tabs.combat_tools_tab',
+    'ui_tabs.area_inspector_tabs',
+    'ui_tabs.settings_tab',
 ]
 
 a = Analysis(

@@ -206,7 +206,7 @@ class TemplateMatcher:
         n_pts = {(x, y) for y in range(nh) for x in range(nw) if min(n_rgb.getpixel((x, y))) >= min_luma}
         return self._match_pattern_iou(p_pts, n_pts) >= min_iou
 
-    def detect_vendor_button(self, client_img: Image.Image, threshold: float = 0.85) -> Optional[Tuple[int, int, float]]:
+    def detect_vendor_button(self, client_img: Image.Image, threshold: float = 0.70) -> Optional[Tuple[int, int, float]]:
         """Locates the 'Vendor' button inside the open Tantra Inventory window."""
         tpl_path = self.templates_dir / "btn_vendor.png"
         if not tpl_path.exists() or client_img is None:
@@ -219,11 +219,11 @@ class TemplateMatcher:
         res = self.match_template_in_image(client_img, needle, threshold=threshold, step=2)
         if res is None:
             return None
-        if not self._verify_pil_bright_iou(client_img, needle, res[0], res[1], min_luma=175, min_iou=0.55):
+        if not self._verify_pil_bright_iou(client_img, needle, res[0], res[1], min_luma=175, min_iou=0.50):
             return None
         return res
 
-    def _detect_tab_title_window(self, client_img: Image.Image, tpl_filename: str, threshold: float = 0.72) -> bool:
+    def _detect_tab_title_window(self, client_img: Image.Image, tpl_filename: str, threshold: float = 0.66) -> bool:
         """Detects an open in-game panel by matching its silver/white tab title bar."""
         tpl_path = self.templates_dir / tpl_filename
         if not tpl_path.exists() or client_img is None:
@@ -233,22 +233,24 @@ class TemplateMatcher:
         needle = self._get_cached_pil(tpl_path)
         if needle is None:
             return False
-        res = self.match_template_in_image(client_img, needle, threshold=0.88, step=2)
+        res = self.match_template_in_image(client_img, needle, threshold=0.80, step=2)
         if res is None:
             return False
-        return self._verify_pil_bright_iou(client_img, needle, res[0], res[1], min_luma=150, min_iou=0.65)
+        return self._verify_pil_bright_iou(client_img, needle, res[0], res[1], min_luma=150, min_iou=0.55)
 
-    def detect_vendor_window_open(self, client_img: Image.Image, threshold: float = 0.72) -> bool:
+    def detect_vendor_window_open(self, client_img: Image.Image, threshold: float = 0.66) -> bool:
         """Checks whether the 'My personal store' (Vendor) window is currently open."""
         return self._detect_tab_title_window(client_img, "vendor_window_title.png", threshold=threshold)
 
-    def detect_inventory_open(self, client_img: Image.Image, threshold: float = 0.72) -> bool:
-        """Checks whether the Inventory window is currently open (Inventory tab header or Vendor button)."""
+    def detect_inventory_open(self, client_img: Image.Image, threshold: float = 0.66) -> bool:
+        """Checks whether Inventory is open (Inventory header, Vendor button, or open Vendor panel)."""
         if client_img is None:
             return False
         if self._detect_tab_title_window(client_img, "inventory_window_title.png", threshold=threshold):
             return True
-        return self.detect_vendor_button(client_img) is not None
+        if self.detect_vendor_button(client_img, threshold=0.70) is not None:
+            return True
+        return self.detect_vendor_window_open(client_img, threshold=threshold)
 
     def detect_sell_popup(self, client_img: Image.Image) -> bool:
         """

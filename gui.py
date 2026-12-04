@@ -28,17 +28,50 @@ ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
 
 from config import Config, APP_VERSION
-from updater import check_for_updates, download_update, apply_update_and_restart
-from window_manager import WindowManager
-from screen import ScreenCapture
-from input_controller import InputController
-from template_matcher import TemplateMatcher
-from ocr_engine import OCREngine
-from farmer_bot import FarmerBot
-from area_selector import AreaSelectorWindow
 from auth import verify_password, hash_password
-from pot_controller import PotController, DEFAULT_POT_CONFIG
-from skill_controller import SkillController, DEFAULT_SKILL_CONFIG, trim_slot_border, parse_slot_info
+
+# Heavy backend/calibration/updater modules are lazy-loaded after login (#42)
+WindowManager = ScreenCapture = InputController = None
+TemplateMatcher = OCREngine = FarmerBot = None
+PotController = DEFAULT_POT_CONFIG = None
+SkillController = DEFAULT_SKILL_CONFIG = trim_slot_border = parse_slot_info = None
+AreaSelectorWindow = None
+
+
+def _load_backend_modules():
+    """Imports heavy controller/vision modules after password verification (#42)."""
+    global WindowManager, ScreenCapture, InputController
+    global TemplateMatcher, OCREngine, FarmerBot
+    global PotController, DEFAULT_POT_CONFIG
+    global SkillController, DEFAULT_SKILL_CONFIG, trim_slot_border, parse_slot_info
+    if FarmerBot is not None:
+        return
+    from window_manager import WindowManager as _WM
+    from screen import ScreenCapture as _SC
+    from input_controller import InputController as _IC
+    from template_matcher import TemplateMatcher as _TM
+    from ocr_engine import OCREngine as _OE
+    from farmer_bot import FarmerBot as _FB
+    from pot_controller import PotController as _PC, DEFAULT_POT_CONFIG as _DPC
+    from skill_controller import (
+        SkillController as _SKC,
+        DEFAULT_SKILL_CONFIG as _DSC,
+        trim_slot_border as _tsb,
+        parse_slot_info as _psi,
+    )
+    WindowManager, ScreenCapture, InputController = _WM, _SC, _IC
+    TemplateMatcher, OCREngine, FarmerBot = _TM, _OE, _FB
+    PotController, DEFAULT_POT_CONFIG = _PC, _DPC
+    SkillController, DEFAULT_SKILL_CONFIG = _SKC, _DSC
+    trim_slot_border, parse_slot_info = _tsb, _psi
+
+
+def _get_area_selector_cls():
+    global AreaSelectorWindow
+    if AreaSelectorWindow is None:
+        from area_selector import AreaSelectorWindow as _ASW
+        AreaSelectorWindow = _ASW
+    return AreaSelectorWindow
 
 try:
     import keyboard
@@ -684,7 +717,7 @@ class FarmerGUI(ctk.CTk):
         stored_hash = self.config.get("security", "password_hash", None)
         if verify_password(entered, stored_hash):
             self.lbl_login_status.configure(text="✓ Akses Diterima!", text_color="#10B981")
-            self.after(50, self._unlock_app)
+            self.after(10, self._unlock_app)
         else:
             self.lbl_login_status.configure(text="❌ Password salah! Akses ditolak.", text_color="#EF4444")
             self.entry_login_pwd.delete(0, tk.END)
@@ -703,7 +736,8 @@ class FarmerGUI(ctk.CTk):
         # Apply dark theme styling
         self._setup_styles()
 
-        # Initialize core components
+        # Lazy-import & initialize backend controllers after login (#42)
+        _load_backend_modules()
         self.wm = WindowManager(self.config)
         self.screen = ScreenCapture(self.wm, self.config)
         self.input = InputController(self.wm, self.config)
@@ -1008,7 +1042,7 @@ class FarmerGUI(ctk.CTk):
             sb.configure(command=_safe_sb_yview)
         return scroll
 
-    def _make_scroll_page(self, parent_tab):
+    def _make_scroll_page(self, parent_tab, padx: int = 10, pady: int = 8):
         """Creates a Dashboard-matching Obsidian Dark scrollable container."""
         scroll = ctk.CTkScrollableFrame(
             parent_tab,
@@ -1021,7 +1055,7 @@ class FarmerGUI(ctk.CTk):
         scroll.pack(fill=tk.BOTH, expand=True)
         self._stabilize_scrollable_frame(scroll)
         container = ctk.CTkFrame(scroll, fg_color="#0B0E14", corner_radius=0)
-        container.pack(fill=tk.BOTH, expand=True, padx=10, pady=8)
+        container.pack(fill=tk.BOTH, expand=True, padx=padx, pady=pady)
         return scroll, container
 
     def _make_obsidian_card(self, parent, title: str = "", title_color: str = "#F3F4F6",
@@ -1078,6 +1112,133 @@ class FarmerGUI(ctk.CTk):
         if width > 0:
             kwargs["width"] = width
         return ctk.CTkButton(parent, **kwargs)
+
+    def _create_shortcut_card(self, parent_grid, row_idx: int, col_idx: int,
+                              label_text: str, hk_str: str, accent_color: str, task_name: str,
+                              columnspan: int = 1, font_size: int = 11,
+                              grid_padx=(0, 0), grid_pady=(0, 0)):
+        """Creates a clickable Obsidian shortcut card with left accent bar and live hotkey badge."""
+        compact_card = font_size <= 10
+        sc = ctk.CTkFrame(
+            parent_grid,
+            fg_color="#161C28",
+            corner_radius=7,
+            border_width=1,
+            border_color="#1F2937",
+            height=32 if compact_card else 34,
+            cursor="hand2"
+        )
+        sc.grid(row=row_idx, column=col_idx, columnspan=columnspan, sticky="ew", padx=grid_padx, pady=grid_pady)
+        sc.grid_propagate(False)
+
+        accent_bar = ctk.CTkFrame(
+            sc, fg_color=accent_color, width=4, height=16 if compact_card else 18, corner_radius=2
+        )
+        accent_bar.pack(side=tk.LEFT, padx=(6, 6) if compact_card else (8, 8), pady=7)
+
+        lbl_name = ctk.CTkLabel(
+            sc,
+            text=label_text,
+            font=("Segoe UI", font_size, "bold"),
+            text_color="#F3F4F6",
+            cursor="hand2"
+        )
+        lbl_name.pack(side=tk.LEFT)
+
+        hk_badge = ctk.CTkLabel(
+            sc,
+            text=f"[{hk_str}]",
+            font=("Consolas", 9, "bold"),
+            fg_color="#0B0E14",
+            text_color="#9CA3AF",
+            corner_radius=4,
+            height=20,
+            padx=5 if compact_card else 6,
+            cursor="hand2"
+        )
+        hk_badge.pack(side=tk.RIGHT, padx=(2, 6) if compact_card else (4, 8))
+
+        hover_state = {"enter_timer": None, "leave_timer": None, "active": False}
+        card_widgets = (sc, accent_bar, lbl_name, hk_badge)
+
+        def _apply_hover(entering: bool):
+            if hover_state["active"] == entering or not sc.winfo_exists():
+                return
+            hover_state["active"] = entering
+            if entering:
+                sc.configure(fg_color="#1E2636", border_color=accent_color)
+            else:
+                sc.configure(fg_color="#161C28", border_color="#1F2937")
+
+        def _reset_hover():
+            if hover_state["enter_timer"] is not None:
+                self.after_cancel(hover_state["enter_timer"])
+                hover_state["enter_timer"] = None
+            if hover_state["leave_timer"] is not None:
+                self.after_cancel(hover_state["leave_timer"])
+                hover_state["leave_timer"] = None
+            _apply_hover(False)
+
+        def _pointer_inside_card() -> bool:
+            if not sc.winfo_exists() or not sc.winfo_ismapped():
+                return False
+            px, py = sc.winfo_pointerx(), sc.winfo_pointery()
+            rx, ry = sc.winfo_rootx(), sc.winfo_rooty()
+            w, h = sc.winfo_width(), sc.winfo_height()
+            if not (rx <= px < (rx + w) and ry <= py < (ry + h)):
+                return False
+            try:
+                under = sc.winfo_containing(px, py)
+                cur = under
+                while cur is not None:
+                    if cur is sc:
+                        return True
+                    cur = getattr(cur, "master", None)
+                return False
+            except Exception:
+                return False
+
+        def _verify_leave():
+            hover_state["leave_timer"] = None
+            if not _pointer_inside_card():
+                _apply_hover(False)
+
+        def on_enter(e):
+            if hover_state["leave_timer"] is not None:
+                self.after_cancel(hover_state["leave_timer"])
+                hover_state["leave_timer"] = None
+            if hover_state["active"]:
+                return
+            if hover_state["enter_timer"] is not None:
+                self.after_cancel(hover_state["enter_timer"])
+            # Debounce hover redraw so fast wheel scrolling across cards causes zero repaints
+            hover_state["enter_timer"] = self.after(
+                45, lambda: (hover_state.__setitem__("enter_timer", None), _apply_hover(True))
+            )
+
+        def on_leave(e):
+            if hover_state["enter_timer"] is not None:
+                self.after_cancel(hover_state["enter_timer"])
+                hover_state["enter_timer"] = None
+            if not hover_state["active"]:
+                return
+            if hover_state["leave_timer"] is not None:
+                self.after_cancel(hover_state["leave_timer"])
+            hover_state["leave_timer"] = self.after(25, _verify_leave)
+
+        def on_click(e):
+            _reset_hover()
+            self.run_specific_task(task_name)
+
+        if not hasattr(self, "_shortcut_hover_resetters"):
+            self._shortcut_hover_resetters = []
+        self._shortcut_hover_resetters.append(_reset_hover)
+        for w in card_widgets:
+            w.bind("<Enter>", on_enter)
+            w.bind("<Leave>", on_leave)
+            w.bind("<Button-1>", on_click)
+
+        return hk_badge
 
     def _make_obsidian_entry(self, parent, width: int = 72, textvariable=None,
                              show: Optional[str] = None, font_color: str = "#79C0FF", mono: bool = True):
@@ -1329,7 +1490,7 @@ class FarmerGUI(ctk.CTk):
 
         self._update_sidebar(is_compact)
         self._sync_dashboard_mode_cards()
-        wrap_val = 380 if is_compact else 720
+        wrap_val = 330 if is_compact else 720
         if hasattr(self, "_dash_mode_descs"):
             desc_wrap = 340 if is_compact else 680
             for lbl_d in self._dash_mode_descs:
@@ -1375,9 +1536,7 @@ class FarmerGUI(ctk.CTk):
         self.tab_dashboard = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_area = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_inspector = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
-        self.tab_storage_whitelist = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
-        self.tab_storage_withdraw_blacklist = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
-        self.tab_whitelist = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_blacklist_hub = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_vending = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_skill = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_tools = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
@@ -1388,14 +1547,19 @@ class FarmerGUI(ctk.CTk):
             "dashboard": (self.tab_dashboard, "📊", "Dashboard"),
             "area": (self.tab_area, "🎯", "Kalibrasi Area"),
             "inspector": (self.tab_inspector, "🔍", "Deteksi Slot"),
-            "storage_whitelist": (self.tab_storage_whitelist, "📥", "Blacklist Simpan"),
-            "storage_withdraw_blacklist": (self.tab_storage_withdraw_blacklist, "📤", "Blacklist Tarik"),
-            "whitelist": (self.tab_whitelist, "💰", "Blacklist Jual"),
+            "blacklist_hub": (self.tab_blacklist_hub, "📦", "Blacklist & Aksi"),
             "vending": (self.tab_vending, "🏪", "Auto Vending"),
             "skill": (self.tab_skill, "⚡", "Auto Skill"),
             "tools": (self.tab_tools, "🔧", "Repair & Arrow"),
             "pot": (self.tab_pot, "🧪", "Auto Pot"),
             "settings": (self.tab_settings, "⚙️", "Pengaturan"),
+        }
+
+        self._tab_aliases = {
+            "storage_whitelist": ("blacklist_hub", "📥 Simpan"),
+            "storage_withdraw_blacklist": ("blacklist_hub", "📤 Tarik"),
+            "whitelist": ("blacklist_hub", "💰 Jual"),
+            "popup_filter": ("blacklist_hub", "🚧 Popup"),
         }
 
         self._tab_builders = {
@@ -1406,9 +1570,7 @@ class FarmerGUI(ctk.CTk):
             "settings": self._build_settings_tab,
             "area": self._build_area_tab,
             "inspector": self._build_inspector_tab,
-            "storage_whitelist": self._build_storage_whitelist_tab,
-            "storage_withdraw_blacklist": self._build_storage_withdraw_blacklist_tab,
-            "whitelist": self._build_whitelist_tab,
+            "blacklist_hub": self._build_blacklist_hub_tab,
             "vending": self._build_vending_tab,
         }
         self._built_tabs = set()
@@ -1419,7 +1581,7 @@ class FarmerGUI(ctk.CTk):
             frame.grid(row=0, column=0, sticky="nsew")
         self._active_tab_key = None
 
-        # Build ONLY Dashboard immediately so login transition appears instantly (<200ms)
+        # Pure on-demand Lazy Loading: build ONLY Dashboard after login (#42)
         self._ensure_tab_built("dashboard")
 
         # Build sidebar buttons
@@ -1427,10 +1589,6 @@ class FarmerGUI(ctk.CTk):
 
         # Default active tab
         self.select_tab("dashboard")
-
-        # Wait until Dashboard settles before silently pre-warming other tabs one by one
-        deferred = [k for k in self._tab_builders.keys() if k != "dashboard"]
-        self.after(800, lambda q=deferred: self._build_next_deferred_tab(q))
 
     def _ensure_tab_built(self, key: str):
         if key in getattr(self, "_built_tabs", ()):
@@ -1440,21 +1598,6 @@ class FarmerGUI(ctk.CTk):
             return
         self._built_tabs.add(key)
         builder()
-
-    def _build_next_deferred_tab(self, queue_keys: List[str]):
-        if not queue_keys or not self.winfo_exists():
-            return
-        if getattr(getattr(self, "bot", None), "is_running", False):
-            # Yield cleanly to running macro rather than creating widgets mid-combat
-            self.after(500, lambda q=queue_keys: self._build_next_deferred_tab(q))
-            return
-        next_key = queue_keys.pop(0)
-        try:
-            self._ensure_tab_built(next_key)
-        except Exception:
-            pass
-        if queue_keys:
-            self.after(200, lambda q=queue_keys: self._build_next_deferred_tab(q))
 
     def _build_notebook(self):
         self._build_sidebar_and_content()
@@ -1537,10 +1680,18 @@ class FarmerGUI(ctk.CTk):
             self.sidebar_buttons[key] = (btn_container, indicator, btn)
 
     def select_tab(self, key: str):
+        subtab_name = None
+        if key in getattr(self, "_tab_aliases", {}):
+            key, subtab_name = self._tab_aliases[key]
         if key not in self.tab_map:
             return
         prev_key = getattr(self, "_active_tab_key", None)
         if prev_key == key:
+            if subtab_name and hasattr(self, "blacklist_subtabs"):
+                try:
+                    self.blacklist_subtabs.set(subtab_name)
+                except Exception:
+                    pass
             return
 
         self._ensure_tab_built(key)
@@ -1556,6 +1707,11 @@ class FarmerGUI(ctk.CTk):
 
         # Raise the pre-gridded tab frame immediately without pack_forget/pack re-layout lag
         self.tab_map[key][0].tkraise()
+        if subtab_name and hasattr(self, "blacklist_subtabs"):
+            try:
+                self.blacklist_subtabs.set(subtab_name)
+            except Exception:
+                pass
 
         if prev_key in self.sidebar_buttons:
             _, prev_ind, prev_btn = self.sidebar_buttons[prev_key]
@@ -1795,6 +1951,8 @@ class FarmerGUI(ctk.CTk):
 
         self.dash_win_row = ctk.CTkFrame(ctrl_inner, fg_color="transparent")
         self.dash_win_row.pack(fill=tk.X, pady=(6, 0))
+        self.dash_win_row.grid_columnconfigure(0, weight=1, uniform="dwcol")
+        self.dash_win_row.grid_columnconfigure(1, weight=1, uniform="dwcol")
 
         self.btn_quick_setup = ctk.CTkButton(
             self.dash_win_row,
@@ -1809,11 +1967,11 @@ class FarmerGUI(ctk.CTk):
             height=26,
             command=self._run_quick_setup
         )
-        self.btn_quick_setup.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
+        self.btn_quick_setup.grid(row=0, column=0, sticky="ew", padx=(0, 5), pady=(0, 4))
 
         self.btn_zeroin = ctk.CTkButton(
             self.dash_win_row,
-            text="Reset (0,0)",
+            text="📍 Reset (0,0)",
             font=("Segoe UI", 10, "bold"),
             fg_color="#1A2230",
             hover_color="#242F42",
@@ -1824,11 +1982,11 @@ class FarmerGUI(ctk.CTk):
             height=26,
             command=self.zeroin_game_window
         )
-        self.btn_zeroin.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
+        self.btn_zeroin.grid(row=0, column=1, sticky="ew", pady=(0, 4))
 
         self.btn_snap = ctk.CTkButton(
             self.dash_win_row,
-            text="Tempel",
+            text="🧲 Tempel",
             font=("Segoe UI", 10, "bold"),
             fg_color="#1A2230",
             hover_color="#242F42",
@@ -1839,11 +1997,11 @@ class FarmerGUI(ctk.CTk):
             height=26,
             command=self.snap_macro_beside_game
         )
-        self.btn_snap.pack(side=tk.LEFT, padx=(0, 5), fill=tk.X, expand=True)
+        self.btn_snap.grid(row=1, column=0, sticky="ew", padx=(0, 5))
 
         self.btn_find_window = ctk.CTkButton(
             self.dash_win_row,
-            text="Cek Game",
+            text="🔍 Cek Game",
             font=("Segoe UI", 10, "bold"),
             fg_color="#1A2230",
             hover_color="#242F42",
@@ -1854,7 +2012,7 @@ class FarmerGUI(ctk.CTk):
             height=26,
             command=self.check_game_window
         )
-        self.btn_find_window.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        self.btn_find_window.grid(row=1, column=1, sticky="ew")
 
         self.lbl_dash_session_stats = ctk.CTkLabel(
             ctrl_inner,
@@ -1909,9 +2067,6 @@ class FarmerGUI(ctk.CTk):
             ("Auto Hunt Loop", "Pantau tas, simpan drop ke Gudang + Auto Skill", "hunt_auto_deposit"),
             ("Auto Skill Standalone", "Jalankan Auto Skill / Auto Buff tanpa pindah tas", "auto_skill_standalone"),
             ("Auto Pot Standalone", "Pantau bar HP & TP dan minum pot otomatis", "auto_pot_standalone"),
-            ("Tas ➔ Gudang", "Pindahkan isi tas ke Gudang (kecuali Blacklist)", "inv_to_storage"),
-            ("Gudang ➔ Tas", "Tarik item Gudang ke slot kosong tas", "storage_to_inv"),
-            ("Tas ➔ NPC Merchant", "Jual isi tas ke toko NPC (kecuali Blacklist)", "inv_to_merchant"),
             ("EXP Guard Monitor", "Pantau bar EXP bawaan game & stop/tutup saat batas tercapai", "exp_guard_only"),
             ("Repair & Arrow Standalone", "Pantau repair senjata & expand arrow berkala (khusus Archer)", "repair_arrow_standalone"),
             ("Auto Vending", "Pasang item tas & harga toko personal Vendor otomatis", "auto_vending")
@@ -1987,7 +2142,7 @@ class FarmerGUI(ctk.CTk):
         self._sync_dashboard_mode_cards()
 
         # ---------------------------------------------------------------------
-        # 4. SHORTCUT AKSI LANGSUNG (Grid 2x2 Obsidian Cards + Left Accent)
+        # 4. SHORTCUT AKSI LANGSUNG (Sisakan Auto Loop; Aksi Castle pindah ke Tab Blacklist & Aksi)
         # ---------------------------------------------------------------------
         self.dash_quick_card = ctk.CTkFrame(
             container,
@@ -2001,147 +2156,30 @@ class FarmerGUI(ctk.CTk):
         quick_inner = ctk.CTkFrame(self.dash_quick_card, fg_color="transparent")
         quick_inner.pack(fill=tk.X, padx=10, pady=7)
 
+        quick_hdr = ctk.CTkFrame(quick_inner, fg_color="transparent")
+        quick_hdr.pack(fill=tk.X, pady=(0, 5))
+
         ctk.CTkLabel(
-            quick_inner,
+            quick_hdr,
             text="⚡ SHORTCUT AKSI LANGSUNG",
             font=("Segoe UI", 11, "bold"),
             text_color="#F3F4F6",
             height=18
-        ).pack(anchor=tk.W, pady=(0, 5))
+        ).pack(side=tk.LEFT)
+
+        self._make_obsidian_btn(
+            quick_hdr, "🎹 Atur Key", command=self._open_castle_hotkey_editor,
+            variant="secondary", height=22, width=82, font_size=9
+        ).pack(side=tk.RIGHT)
 
         q_grid = ctk.CTkFrame(quick_inner, fg_color="transparent")
         q_grid.pack(fill=tk.X)
-        q_grid.grid_columnconfigure(0, weight=1, uniform="qcol")
-        q_grid.grid_columnconfigure(1, weight=1, uniform="qcol")
+        q_grid.grid_columnconfigure(0, weight=1)
 
-        s2i_hk = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
-        i2n_hk = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
-        i2s_hk = self.config.get("hotkeys", "inv_to_storage", "f8").upper()
         loop_hk = self.config.get("hotkeys", "auto_loop", "f7").upper()
-
-        def _make_shortcut_card(row_idx, col_idx, label_text, hk_str, accent_color, task_name):
-            sc = ctk.CTkFrame(
-                q_grid,
-                fg_color="#161C28",
-                corner_radius=7,
-                border_width=1,
-                border_color="#1F2937",
-                height=34,
-                cursor="hand2"
-            )
-            pad_r = (0, 6) if col_idx == 0 else (0, 0)
-            pad_b = (0, 5) if row_idx == 0 else (0, 0)
-            sc.grid(row=row_idx, column=col_idx, sticky="ew", padx=pad_r, pady=pad_b)
-            sc.grid_propagate(False)
-
-            accent_bar = ctk.CTkFrame(sc, fg_color=accent_color, width=4, height=18, corner_radius=2)
-            accent_bar.pack(side=tk.LEFT, padx=(8, 8), pady=7)
-
-            lbl_name = ctk.CTkLabel(
-                sc,
-                text=label_text,
-                font=("Segoe UI", 11, "bold"),
-                text_color="#F3F4F6",
-                cursor="hand2"
-            )
-            lbl_name.pack(side=tk.LEFT)
-
-            hk_badge = ctk.CTkLabel(
-                sc,
-                text=f"[{hk_str}]",
-                font=("Consolas", 9, "bold"),
-                fg_color="#0B0E14",
-                text_color="#9CA3AF",
-                corner_radius=4,
-                height=20,
-                padx=6,
-                cursor="hand2"
-            )
-            hk_badge.pack(side=tk.RIGHT, padx=(4, 8))
-
-            hover_state = {"enter_timer": None, "leave_timer": None, "active": False}
-            card_widgets = (sc, accent_bar, lbl_name, hk_badge)
-
-            def _apply_hover(entering: bool):
-                if hover_state["active"] == entering or not sc.winfo_exists():
-                    return
-                hover_state["active"] = entering
-                if entering:
-                    sc.configure(fg_color="#1E2636", border_color=accent_color)
-                else:
-                    sc.configure(fg_color="#161C28", border_color="#1F2937")
-
-            def _reset_hover():
-                if hover_state["enter_timer"] is not None:
-                    self.after_cancel(hover_state["enter_timer"])
-                    hover_state["enter_timer"] = None
-                if hover_state["leave_timer"] is not None:
-                    self.after_cancel(hover_state["leave_timer"])
-                    hover_state["leave_timer"] = None
-                _apply_hover(False)
-
-            def _pointer_inside_card() -> bool:
-                if not sc.winfo_exists() or not sc.winfo_ismapped():
-                    return False
-                px, py = sc.winfo_pointerx(), sc.winfo_pointery()
-                rx, ry = sc.winfo_rootx(), sc.winfo_rooty()
-                w, h = sc.winfo_width(), sc.winfo_height()
-                if not (rx <= px < (rx + w) and ry <= py < (ry + h)):
-                    return False
-                try:
-                    under = sc.winfo_containing(px, py)
-                    cur = under
-                    while cur is not None:
-                        if cur is sc:
-                            return True
-                        cur = getattr(cur, "master", None)
-                    return False
-                except Exception:
-                    return False
-
-            def _verify_leave():
-                hover_state["leave_timer"] = None
-                if not _pointer_inside_card():
-                    _apply_hover(False)
-
-            def on_enter(e):
-                if hover_state["leave_timer"] is not None:
-                    self.after_cancel(hover_state["leave_timer"])
-                    hover_state["leave_timer"] = None
-                if hover_state["active"]:
-                    return
-                if hover_state["enter_timer"] is not None:
-                    self.after_cancel(hover_state["enter_timer"])
-                # Debounce hover redraw so fast wheel scrolling across cards causes zero repaints
-                hover_state["enter_timer"] = self.after(45, lambda: (hover_state.__setitem__("enter_timer", None), _apply_hover(True)))
-
-            def on_leave(e):
-                if hover_state["enter_timer"] is not None:
-                    self.after_cancel(hover_state["enter_timer"])
-                    hover_state["enter_timer"] = None
-                if not hover_state["active"]:
-                    return
-                if hover_state["leave_timer"] is not None:
-                    self.after_cancel(hover_state["leave_timer"])
-                # Check shortly after exit across all child widgets so hover never sticks
-                hover_state["leave_timer"] = self.after(25, _verify_leave)
-
-            def on_click(e):
-                _reset_hover()
-                self.run_specific_task(task_name)
-
-            self._shortcut_hover_resetters.append(_reset_hover)
-            for w in card_widgets:
-                w.bind("<Enter>", on_enter)
-                w.bind("<Leave>", on_leave)
-                w.bind("<Button-1>", on_click)
-
-            return hk_badge
-
-        self.lbl_quick_loop_hk = _make_shortcut_card(0, 0, "Auto Loop", loop_hk, "#10B981", "auto_storage_merchant_loop")
-        self.lbl_quick_s2i_hk = _make_shortcut_card(0, 1, "Tarik Storage", s2i_hk, "#3B82F6", "storage_to_inv")
-        self.lbl_quick_i2n_hk = _make_shortcut_card(1, 0, "Jual ke NPC", i2n_hk, "#8B5CF6", "inv_to_merchant")
-        self.lbl_quick_i2s_hk = _make_shortcut_card(1, 1, "Simpan Gudang", i2s_hk, "#F59E0B", "inv_to_storage")
+        self.lbl_quick_loop_hk = self._create_shortcut_card(
+            q_grid, 0, 0, "Auto Loop (Gudang ↔ NPC)", loop_hk, "#10B981", "auto_storage_merchant_loop"
+        )
 
         # ---------------------------------------------------------------------
         # 5. AKTIVITAS & RIWAYAT (Ringkas 1-Baris, Bisa Dibuka Jika Perlu)
@@ -2325,140 +2363,8 @@ class FarmerGUI(ctk.CTk):
     # TAB 2: Area Calibration (Select Area) - Obsidian Dark
     # =========================================================================
     def _build_area_tab(self):
-        _, container = self._make_scroll_page(self.tab_area)
-
-        wrap_val = 380 if self.is_compact_mode else 700
-        desc_compact = "🎯 Kalibrasi Visual Area: Sesuaikan posisi Inventory, Storage, dan Merchant agar presisi."
-        desc_normal = (
-            "🎯 Kalibrasi Visual Area: Sesuaikan posisi koordinat Inventory, Storage, dan Merchant "
-            "secara bebas agar makro beroperasi presisi pada resolusi layar apa pun."
-        )
-        desc = ctk.CTkLabel(
-            container,
-            text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 11),
-            text_color="#9CA3AF",
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        desc.pack(fill=tk.X, pady=(0, 8))
-        self._responsive_labels.append((desc, desc_compact, desc_normal))
-
-        # Card 0: Window Positioning Helpers
-        _, win_inner, _ = self._make_obsidian_card(
-            container, "🖥️ POSISI WINDOW GAME & MAKRO", title_color="#F59E0B"
-        )
-        ctk.CTkLabel(
-            win_inner,
-            text="Posisikan game dan makro berdampingan rapi tanpa tumpang tindih:",
-            font=("Segoe UI", 11),
-            text_color="#9CA3AF",
-            anchor=tk.W
-        ).pack(anchor=tk.W, pady=(0, 8))
-
-        wb_btns = ctk.CTkFrame(win_inner, fg_color="transparent")
-        wb_btns.pack(fill=tk.X)
-
-        self._make_obsidian_btn(
-            wb_btns, "📍 Reset Posisi (0, 0)", command=self.zeroin_game_window, variant="primary", height=32
-        ).pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
-        self._make_obsidian_btn(
-            wb_btns, "🧲 Tempel ke Game", command=self.snap_macro_beside_game, variant="success", height=32
-        ).pack(side=tk.LEFT, padx=(0, 6), fill=tk.X, expand=True)
-        self._make_obsidian_btn(
-            wb_btns, "🔍 Deteksi Game", command=self.check_game_window, variant="secondary", height=32
-        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        # Card 1: Inventory Area Box
-        _, inv_inner, _ = self._make_obsidian_card(
-            container, "🎒 AREA INVENTORY (TAS 24 SLOT • 6x4)", title_color="#60A5FA"
-        )
-        inv_row = ctk.CTkFrame(inv_inner, fg_color="transparent")
-        inv_row.pack(fill=tk.X)
-
-        inv_cfg = self.config.get("inventory")
-        inv_box_pill = ctk.CTkFrame(inv_row, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
-        inv_box_pill.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
-        self.lbl_inv_coords = ctk.CTkLabel(
-            inv_box_pill,
-            text=f"X=[{inv_cfg.get('x1', 537)}..{inv_cfg.get('x2', 758)}], Y=[{inv_cfg.get('y1', 280)}..{inv_cfg.get('y2', 430)}]\n"
-                 f"Grid: {inv_cfg.get('cols', 6)}x{inv_cfg.get('rows', 4)} ({inv_cfg.get('cols', 6) * inv_cfg.get('rows', 4)} slot)",
-            font=("Consolas", 11),
-            text_color="#93C5FD",
-            justify=tk.LEFT,
-            anchor=tk.W
-        )
-        self.lbl_inv_coords.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
-
-        self._make_obsidian_btn(
-            inv_row,
-            "🎯 Kalibrasi Area",
-            command=lambda: self.launch_area_selector("Inventory (24 Slot)", 6, 4, "inventory"),
-            variant="primary",
-            height=36,
-            width=140
-        ).pack(side=tk.RIGHT)
-
-        # Card 2: Storage Area Box
-        _, store_inner, _ = self._make_obsidian_card(
-            container, "🏛️ AREA STORAGE (GUDANG 120 SLOT • 10x12)", title_color="#60A5FA"
-        )
-        store_row = ctk.CTkFrame(store_inner, fg_color="transparent")
-        store_row.pack(fill=tk.X)
-
-        store_cfg = self.config.get("storage")
-        store_box_pill = ctk.CTkFrame(store_row, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
-        store_box_pill.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
-        self.lbl_store_coords = ctk.CTkLabel(
-            store_box_pill,
-            text=f"X=[{store_cfg.get('x1', 55)}..{store_cfg.get('x2', 467)}], Y=[{store_cfg.get('y1', 233)}..{store_cfg.get('y2', 691)}]\n"
-                 f"Grid: {store_cfg.get('cols', 10)}x{store_cfg.get('rows', 12)} ({store_cfg.get('cols', 10) * store_cfg.get('rows', 12)} slot)",
-            font=("Consolas", 11),
-            text_color="#93C5FD",
-            justify=tk.LEFT,
-            anchor=tk.W
-        )
-        self.lbl_store_coords.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
-
-        self._make_obsidian_btn(
-            store_row,
-            "🎯 Kalibrasi Area",
-            command=lambda: self.launch_area_selector("Storage (120 Slot)", 10, 12, "storage"),
-            variant="primary",
-            height=36,
-            width=140
-        ).pack(side=tk.RIGHT)
-
-        # Card 3: Merchant Area Box
-        _, merch_inner, _ = self._make_obsidian_card(
-            container, "🏪 AREA TOKO NPC MERCHANT (DROP JUAL)", title_color="#60A5FA"
-        )
-        merch_row = ctk.CTkFrame(merch_inner, fg_color="transparent")
-        merch_row.pack(fill=tk.X)
-
-        merch_cfg = self.config.get("merchant")
-        merch_box_pill = ctk.CTkFrame(merch_row, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
-        merch_box_pill.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 10))
-        self.lbl_merch_coords = ctk.CTkLabel(
-            merch_box_pill,
-            text=f"Drop: X=[{merch_cfg.get('x1', 360)}..{merch_cfg.get('x2', 650)}]\n"
-                 f"      Y=[{merch_cfg.get('y1', 250)}..{merch_cfg.get('y2', 650)}]",
-            font=("Consolas", 11),
-            text_color="#93C5FD",
-            justify=tk.LEFT,
-            anchor=tk.W
-        )
-        self.lbl_merch_coords.pack(fill=tk.BOTH, expand=True, padx=10, pady=6)
-
-        self._make_obsidian_btn(
-            merch_row,
-            "🎯 Kalibrasi Area",
-            command=lambda: self.launch_area_selector("Toko Merchant (Drop Area)", 1, 1, "merchant"),
-            variant="primary",
-            height=36,
-            width=140
-        ).pack(side=tk.RIGHT)
+        from ui_tabs.area_inspector_tabs import build_area_tab
+        build_area_tab(self)
 
     def launch_area_selector(self, section_title: str, cols: int, rows: int, config_key: str):
         # Capture current game screen
@@ -2476,99 +2382,24 @@ class FarmerGUI(ctk.CTk):
             self.config.set(config_key, "rows", rows)
             self.config.save()
 
-            if config_key == "inventory":
+            if config_key == "inventory" and hasattr(self, "lbl_inv_coords"):
                 self.lbl_inv_coords.configure(text=f"X=[{x1}..{x2}], Y=[{y1}..{y2}]\nGrid: {cols}x{rows} ({cols * rows} slot)")
-            elif config_key == "storage":
+            elif config_key == "storage" and hasattr(self, "lbl_store_coords"):
                 self.lbl_store_coords.configure(text=f"X=[{x1}..{x2}], Y=[{y1}..{y2}]\nGrid: {cols}x{rows} ({cols * rows} slot)")
-            elif config_key == "merchant":
+            elif config_key == "merchant" and hasattr(self, "lbl_merch_coords"):
                 self.lbl_merch_coords.configure(text=f"Drop: X=[{x1}..{x2}]\n      Y=[{y1}..{y2}]")
 
             self.append_log(f"Area {section_title} berhasil diperbarui: [{x1},{y1}] s/d [{x2},{y2}].")
             self.show_toast(f"✓ Area {section_title} berhasil disimpan!", level="success")
 
-        AreaSelectorWindow(self, section_title, cols, rows, client_img, on_saved)
+        _get_area_selector_cls()(self, section_title, cols, rows, client_img, on_saved)
 
     # =========================================================================
     # TAB 3: Visual Slot Inspector - Obsidian Dark
     # =========================================================================
     def _build_inspector_tab(self):
-        container = ctk.CTkFrame(self.tab_inspector, fg_color="transparent")
-        container.pack(fill=tk.BOTH, expand=True, padx=10, pady=8)
-
-        # Control & Sensitivity Card
-        _, top_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
-
-        top_row = ctk.CTkFrame(top_inner, fg_color="transparent")
-        top_row.pack(fill=tk.X, pady=(0, 8))
-
-        self._make_obsidian_btn(
-            top_row, "🔍 Pindai Status Slot", command=self.run_slot_scan_inspector, variant="success", height=34, width=165
-        ).pack(side=tk.LEFT, padx=(0, 10))
-
-        self.lbl_scan_summary = ctk.CTkLabel(
-            top_row,
-            text="Klik tombol untuk memeriksa status slot Tas (24) dan Gudang (120).",
-            font=("Segoe UI", 11),
-            text_color="#D1D5DB",
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=260 if self.is_compact_mode else 540
-        )
-        self.lbl_scan_summary.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        thresh_frame = ctk.CTkFrame(top_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937")
-        thresh_frame.pack(fill=tk.X)
-        thresh_pad = ctk.CTkFrame(thresh_frame, fg_color="transparent")
-        thresh_pad.pack(fill=tk.X, padx=10, pady=7)
-
-        ctk.CTkLabel(
-            thresh_pad,
-            text="Sensitivitas Deteksi Kosong (StdDev):",
-            font=("Segoe UI", 11),
-            text_color="#D1D5DB"
-        ).pack(side=tk.LEFT, padx=(0, 8))
-
-        cur_thresh = self.config.get("rules", "empty_slot_threshold", 18.0)
-        self.thresh_entry = self._make_obsidian_entry(thresh_pad, width=70)
-        self.thresh_entry.insert(0, str(cur_thresh))
-        self.thresh_entry.pack(side=tk.LEFT, padx=(0, 8))
-
-        self._make_obsidian_btn(
-            thresh_pad, "💾 Simpan", command=self.save_empty_threshold, variant="secondary", height=28, width=90
-        ).pack(side=tk.LEFT)
-
-        # Obsidian CTkTabview Preview Card
-        _, grid_inner, _ = self._make_obsidian_card(container, padx=8, pady=8, fill=tk.BOTH, expand=True, bottom_pad=0)
-
-        insp_tabs = ctk.CTkTabview(
-            grid_inner,
-            fg_color="#0E121A",
-            border_width=1,
-            border_color="#1F2937",
-            corner_radius=8,
-            segmented_button_fg_color="#0B0E14",
-            segmented_button_selected_color="#3B82F6",
-            segmented_button_selected_hover_color="#2563EB",
-            segmented_button_unselected_color="#131822",
-            segmented_button_unselected_hover_color="#1A2230",
-            text_color="#F3F4F6"
-        )
-        insp_tabs.pack(fill=tk.BOTH, expand=True)
-
-        t_inv = insp_tabs.add("🎒 Tas (24 Slot)")
-        t_store = insp_tabs.add("🏛️ Gudang (120 Slot)")
-
-        inv_scroll = ctk.CTkScrollableFrame(t_inv, fg_color="#0E121A", scrollbar_button_color="#1F2937", scrollbar_button_hover_color="#374151")
-        inv_scroll.pack(fill=tk.BOTH, expand=True)
-        self._stabilize_scrollable_frame(inv_scroll)
-        self.frame_inv_grid = tk.Frame(inv_scroll, bg="#0E121A", padx=6, pady=6)
-        self.frame_inv_grid.pack(anchor=tk.CENTER)
-
-        store_scroll = ctk.CTkScrollableFrame(t_store, fg_color="#0E121A", scrollbar_button_color="#1F2937", scrollbar_button_hover_color="#374151")
-        store_scroll.pack(fill=tk.BOTH, expand=True)
-        self._stabilize_scrollable_frame(store_scroll)
-        self.frame_store_grid = tk.Frame(store_scroll, bg="#0E121A", padx=6, pady=6)
-        self.frame_store_grid.pack(anchor=tk.CENTER)
+        from ui_tabs.area_inspector_tabs import build_inspector_tab
+        build_inspector_tab(self)
 
     def save_empty_threshold(self):
         try:
@@ -2580,191 +2411,15 @@ class FarmerGUI(ctk.CTk):
             messagebox.showerror("Error", f"Nilai tidak valid: {e}")
 
     def run_slot_scan_inspector(self):
-        client_img = self.screen.capture_client()
-
-        # 1. Scan Inventory
-        inv_slots = self.bot.scan_inventory_status(client_img)
-        inv_empty = sum(1 for s in inv_slots if s["is_empty"])
-        inv_filled = len(inv_slots) - inv_empty
-
-        # 2. Scan Storage
-        store_slots = self.bot.scan_storage_status(client_img)
-        store_empty = sum(1 for s in store_slots if s["is_empty"])
-        store_filled = len(store_slots) - store_empty
-
-        self.lbl_scan_summary.configure(
-            text=f"🟢 Tas: {inv_empty} Kosong, {inv_filled} Berisi ({len(inv_slots)})  |  "
-                 f"Gudang: {store_empty} Kosong, {store_filled} Berisi ({len(store_slots)})",
-            text_color="#10B981"
-        )
-
-        # Render Inventory Grid (6 cols x 4 rows)
-        for w in self.frame_inv_grid.winfo_children():
-            w.destroy()
-
-        for s in inv_slots:
-            c = s["col"]
-            r = s["row"]
-            bg_col = "#0D2F26" if s["is_empty"] else "#45121B"
-            border_col = "#10B981" if s["is_empty"] else "#EF4444"
-            fg_col = "#6EE7B7" if s["is_empty"] else "#FCA5A5"
-            txt_status = "KOSONG" if s["is_empty"] else "BERISI"
-
-            cell = tk.Frame(
-                self.frame_inv_grid, bg=bg_col, width=54, height=40,
-                highlightthickness=1, highlightbackground=border_col, bd=0
-            )
-            cell.grid(row=r, column=c, padx=3, pady=3)
-            cell.pack_propagate(False)
-
-            tk.Label(cell, text=f"#{s['index']}", font=("Consolas", 8, "bold"), bg=bg_col, fg="#F3F4F6").pack(pady=(3, 0))
-            tk.Label(cell, text=txt_status, font=("Segoe UI", 7, "bold"), bg=bg_col, fg=fg_col).pack()
-
-        # Render Storage Grid (10 cols x 12 rows = 120 slots)
-        for w in self.frame_store_grid.winfo_children():
-            w.destroy()
-
-        for s in store_slots:
-            c = s["col"]
-            r = s["row"]
-            bg_col = "#0D2F26" if s["is_empty"] else "#45121B"
-            border_col = "#10B981" if s["is_empty"] else "#EF4444"
-
-            cell = tk.Frame(
-                self.frame_store_grid, bg=bg_col, width=38, height=30,
-                highlightthickness=1, highlightbackground=border_col, bd=0
-            )
-            cell.grid(row=r, column=c, padx=2, pady=2)
-            cell.pack_propagate(False)
-
-            tk.Label(cell, text=f"#{s['index']}", font=("Consolas", 7, "bold"), bg=bg_col, fg="#F3F4F6").pack(expand=True)
+        from ui_tabs.area_inspector_tabs import run_slot_scan_inspector
+        run_slot_scan_inspector(self)
 
     # =========================================================================
-    # TAB 4: Blacklist Gudang (Item Ditinggalkan di Tas) - Obsidian Dark
+    # TAB 4: Unified Blacklist & Castle Actions + Popup Filter (#43, #44)
     # =========================================================================
-    def _build_storage_whitelist_tab(self):
-        _, container = self._make_scroll_page(self.tab_storage_whitelist)
-
-        wrap_val = 380 if self.is_compact_mode else 720
-        desc_compact = (
-            "Aturan Tas ➔ Gudang:\n"
-            "• 🚫 Blacklist: Item di daftar TIDAK dipindahkan (aman di tas).\n"
-            "• ⚡ Item Lain: Dipindahkan otomatis ke slot kosong gudang."
-        )
-        desc_normal = (
-            "Aturan Pemindahan Tas (Inventory) ke Gudang (Storage):\n"
-            "• 🚫 BLACKLIST GUDANG: Item di daftar ini TIDAK AKAN dipindahkan ke gudang (tetap di tas, misal: Potion, Gear utama).\n"
-            "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan langsung dipindahkan ke slot kosong di gudang."
-        )
-
-        _, rule_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
-
-        desc = ctk.CTkLabel(
-            rule_inner,
-            text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 11),
-            text_color="#9CA3AF",
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        desc.pack(fill=tk.X, pady=(0, 8))
-        self._responsive_labels.append((desc, desc_compact, desc_normal))
-
-        self.var_storage_blacklist_enabled = tk.BooleanVar(
-            value=self.config.get("storage_deposit", "blacklist_enabled", True)
-        )
-        cb1_compact = "Aktifkan Blacklist Gudang (Jangan simpan item blacklist)"
-        cb1_normal = "Aktifkan Blacklist Gudang (Jangan pindahkan item yang cocok dengan Ikon Blacklist)"
-
-        sw_row1 = ctk.CTkFrame(rule_inner, fg_color="transparent")
-        sw_row1.pack(fill=tk.X, pady=(2, 0))
-        self.sw_storage_bl = self._make_obsidian_switch(
-            sw_row1, variable=self.var_storage_blacklist_enabled, text="", command=self._on_toggle_storage_blacklist
-        )
-        self.sw_storage_bl.configure(width=44)
-        self.sw_storage_bl.pack(side=tk.LEFT, padx=(0, 6))
-        lbl_cb1 = ctk.CTkLabel(
-            sw_row1,
-            text=cb1_compact if self.is_compact_mode else cb1_normal,
-            text_color="#F3F4F6",
-            font=("Segoe UI", 11, "bold"),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        lbl_cb1.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._responsive_labels.append((lbl_cb1, cb1_compact, cb1_normal))
-
-        # Filter Pop-up Penutup Storage Card (Issue #6)
-        self.box_popup_frame, pop_inner, self.lbl_popup_card_title = self._make_obsidian_card(
-            container, "🛡️ FILTER POP-UP PENUTUP STORAGE", title_color="#F59E0B", bottom_pad=8
-        )
-
-        self.var_auto_dismiss_popup = tk.BooleanVar(value=self.config.get("storage_popup", "auto_dismiss", True))
-        cb2_compact = "🛡️ Tutup otomatis popup yang terdeteksi sebelum proses Storage"
-        cb2_normal = "🛡️ Tutup Otomatis Popup yang terdeteksi sebelum proses Storage (Klik judul popup -> Esc 1x)"
-
-        sw_row2 = ctk.CTkFrame(pop_inner, fg_color="transparent")
-        sw_row2.pack(fill=tk.X, pady=(0, 8))
-        self.sw_auto_dismiss = self._make_obsidian_switch(
-            sw_row2, variable=self.var_auto_dismiss_popup, text="", command=self._on_toggle_auto_dismiss_popup
-        )
-        self.sw_auto_dismiss.configure(width=44)
-        self.sw_auto_dismiss.pack(side=tk.LEFT, padx=(0, 6))
-        lbl_cb2 = ctk.CTkLabel(
-            sw_row2,
-            text=cb2_compact if self.is_compact_mode else cb2_normal,
-            text_color="#D1D5DB",
-            font=("Segoe UI", 11),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        lbl_cb2.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._responsive_labels.append((lbl_cb2, cb2_compact, cb2_normal))
-
-        pop_btn_bar = ctk.CTkFrame(pop_inner, fg_color="transparent")
-        pop_btn_bar.pack(fill=tk.X, pady=(0, 8))
-
-        self._make_obsidian_btn(
-            pop_btn_bar, "✂️ Tangkap Judul Popup", command=self.crop_popup_header_dialog, variant="warning", height=30
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        self._make_obsidian_btn(
-            pop_btn_bar, "🔄 Refresh", command=self.refresh_storage_popup_view, variant="secondary", height=30, bold=False
-        ).pack(side=tk.LEFT)
-
-        self.storage_popup_frame = ctk.CTkFrame(
-            pop_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
-        )
-        self.storage_popup_frame.pack(fill=tk.X)
-
-        self.refresh_storage_popup_view()
-
-        # Blacklist Gudang Box (Full Width)
-        self.box_storage_frame, bl_inner, self.lbl_storage_card_title = self._make_obsidian_card(
-            container, "🚫 Daftar Blacklist Simpan Gudang (Item Ditinggal di Tas)",
-            title_color="#EF4444", fill=tk.BOTH, expand=True, bottom_pad=4
-        )
-
-        btn_bar = ctk.CTkFrame(bl_inner, fg_color="transparent")
-        btn_bar.pack(fill=tk.X, pady=(0, 8))
-
-        self._make_obsidian_btn(
-            btn_bar, "✂️ Tangkap Ikon Tas",
-            command=lambda: self.crop_icon_dialog(target="storage_blacklist"),
-            variant="primary", height=30
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        self._make_obsidian_btn(
-            btn_bar, "🔄 Refresh", command=self.refresh_storage_blacklist_view, variant="secondary", height=30, bold=False
-        ).pack(side=tk.LEFT)
-
-        self.storage_blacklist_frame = ctk.CTkFrame(
-            bl_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
-        )
-        self.storage_blacklist_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.refresh_storage_blacklist_view()
+    def _build_blacklist_hub_tab(self):
+        from ui_tabs.blacklist_hub_tab import build_blacklist_hub_tab
+        build_blacklist_hub_tab(self)
 
     def crop_popup_header_dialog(self):
         """Allows user to visually select and crop a popup header title from game screen."""
@@ -2818,7 +2473,7 @@ class FarmerGUI(ctk.CTk):
             self._make_obsidian_btn(btn_box, "Simpan", command=do_save_popup, variant="success", height=30, width=90).pack(side=tk.LEFT, padx=(0, 8))
             self._make_obsidian_btn(btn_box, "Batal", command=dlg.destroy, variant="secondary", height=30, width=80, bold=False).pack(side=tk.LEFT)
 
-        AreaSelectorWindow(self, "Pilih Judul Popup Storage", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Pilih Judul Popup Storage", 1, 1, client_img, on_saved)
 
     def refresh_storage_popup_view(self):
         if not hasattr(self, 'storage_popup_frame'):
@@ -2831,7 +2486,7 @@ class FarmerGUI(ctk.CTk):
         popups = sorted(list(pop_dir.glob("*.png")) + list(pop_dir.glob("*.jpg")), key=lambda p: p.name.lower())
 
         if hasattr(self, 'lbl_popup_card_title'):
-            self.lbl_popup_card_title.configure(text=f"🛡️ FILTER POP-UP PENUTUP STORAGE ({len(popups)} POP-UP)")
+            self.lbl_popup_card_title.configure(text=f"🚧 FILTER POP-UP PENUTUP STORAGE ({len(popups)} POP-UP)")
 
         if not popups:
             ctk.CTkLabel(
@@ -2846,7 +2501,7 @@ class FarmerGUI(ctk.CTk):
         list_scroll = ctk.CTkScrollableFrame(
             self.storage_popup_frame,
             fg_color="transparent",
-            height=96,
+            height=240,
             scrollbar_button_color="#1F2937",
             scrollbar_button_hover_color="#374151"
         )
@@ -2860,28 +2515,32 @@ class FarmerGUI(ctk.CTk):
             rpad = ctk.CTkFrame(row, fg_color="transparent")
             rpad.pack(fill=tk.X, padx=8, pady=5)
 
+            self._make_obsidian_btn(
+                rpad, "Hapus", command=lambda path=p: self.delete_storage_popup_template(path),
+                variant="secondary", height=24, width=54, font_size=10, bold=False
+            ).pack(side=tk.RIGHT, padx=(6, 0))
+
             try:
                 pil_img = Image.open(p)
                 w, h = pil_img.size
-                ratio = min(60 / w, 24 / h, 1.0)
+                ratio = min(52 / w, 24 / h, 1.0)
                 disp_w = max(10, int(w * ratio))
                 disp_h = max(10, int(h * ratio))
                 ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(disp_w, disp_h))
                 self._popup_images.append(ctk_img)
-                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 8))
+                ctk.CTkLabel(rpad, image=ctk_img, text="", width=disp_w).pack(side=tk.LEFT, padx=(0, 8))
             except Exception:
                 pass
 
-            ctk.CTkLabel(rpad, text=p.stem, font=("Segoe UI", 11, "bold"), text_color="#F3F4F6").pack(side=tk.LEFT)
+            pop_info = ctk.CTkFrame(rpad, fg_color="transparent")
+            pop_info.pack(side=tk.LEFT, fill=tk.X, expand=True)
+            ctk.CTkLabel(pop_info, text=p.stem, font=("Segoe UI", 11, "bold"), text_color="#F3F4F6", anchor="w").pack(anchor="w")
+            badge_w = ctk.CTkFrame(pop_info, fg_color="#3B2F12", corner_radius=5)
+            badge_w.pack(anchor="w", pady=(2, 0))
             ctk.CTkLabel(
-                rpad, text="Auto-Close", font=("Consolas", 9, "bold"),
-                fg_color="#3B2F12", text_color="#F59E0B", corner_radius=5, height=20, padx=6
-            ).pack(side=tk.LEFT, padx=(8, 0))
-
-            self._make_obsidian_btn(
-                rpad, "Hapus", command=lambda path=p: self.delete_storage_popup_template(path),
-                variant="secondary", height=24, width=60, font_size=10, bold=False
-            ).pack(side=tk.RIGHT)
+                badge_w, text="Auto-Close", font=("Consolas", 9, "bold"),
+                fg_color="transparent", text_color="#F59E0B", height=16
+            ).pack(padx=6, pady=1)
 
     def delete_storage_popup_template(self, path: Path):
         if messagebox.askyesno("Konfirmasi", f"Hapus template popup '{path.name}' dari Filter Popup Storage?"):
@@ -2908,115 +2567,6 @@ class FarmerGUI(ctk.CTk):
     def delete_storage_blacklist_icon(self, path: Path):
         self._delete_blacklist_icon("storage_deposit", path)
 
-    # =========================================================================
-    # TAB 5: Blacklist Tarik Gudang (Storage -> Tas) - Obsidian Dark
-    # =========================================================================
-    def _build_storage_withdraw_blacklist_tab(self):
-        _, container = self._make_scroll_page(self.tab_storage_withdraw_blacklist)
-
-        wrap_val = 380 if self.is_compact_mode else 720
-        desc_compact = (
-            "Aturan Gudang ➔ Tas:\n"
-            "• 🚫 Blacklist: Item di daftar TIDAK ditarik (tetap di gudang).\n"
-            "• ⚡ Item Lain: Ditarik ke tas sampai penuh untuk dijual ke NPC."
-        )
-        desc_normal = (
-            "Aturan Penarikan Gudang (Storage) ke Tas (Inventory):\n"
-            "• 🚫 BLACKLIST TARIK GUDANG: Item di daftar ini TIDAK AKAN ditarik ke tas (tetap aman di gudang, misal: Ore, Potion cadangan, Equip simpanan).\n"
-            "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan ditarik ke slot tas kosong sampai tas penuh untuk dijual ke pedagang."
-        )
-
-        _, rule_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
-
-        desc = ctk.CTkLabel(
-            rule_inner,
-            text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 11),
-            text_color="#9CA3AF",
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        desc.pack(fill=tk.X, pady=(0, 8))
-        self._responsive_labels.append((desc, desc_compact, desc_normal))
-
-        self.var_storage_withdraw_blacklist_enabled = tk.BooleanVar(
-            value=self.config.get("storage_withdraw", "blacklist_enabled", True)
-        )
-        cb1_compact = "Aktifkan Blacklist Tarik (Jangan tarik item blacklist)"
-        cb1_normal = "Aktifkan Blacklist Tarik Gudang (Jangan tarik item yang cocok dengan Ikon Blacklist)"
-
-        sw_row_w = ctk.CTkFrame(rule_inner, fg_color="transparent")
-        sw_row_w.pack(fill=tk.X, pady=(2, 0))
-        self.sw_withdraw_bl = self._make_obsidian_switch(
-            sw_row_w, variable=self.var_storage_withdraw_blacklist_enabled, text="", command=self._on_toggle_storage_withdraw_blacklist
-        )
-        self.sw_withdraw_bl.configure(width=44)
-        self.sw_withdraw_bl.pack(side=tk.LEFT, padx=(0, 6))
-        lbl_w = ctk.CTkLabel(
-            sw_row_w,
-            text=cb1_compact if self.is_compact_mode else cb1_normal,
-            text_color="#F3F4F6",
-            font=("Segoe UI", 11, "bold"),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        lbl_w.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._responsive_labels.append((lbl_w, cb1_compact, cb1_normal))
-
-        quick_row = ctk.CTkFrame(rule_inner, fg_color="transparent")
-        quick_row.pack(fill=tk.X, pady=(8, 0))
-        ctk.CTkLabel(
-            quick_row, text="⚡ Aksi Cepat:", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF"
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        self._make_obsidian_btn(
-            quick_row, "📤 Tarik Gudang",
-            command=lambda: self.run_specific_task("storage_to_inv"),
-            variant="primary", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            quick_row, "💰 Jual ke NPC",
-            command=lambda: self.run_specific_task("inv_to_merchant"),
-            variant="purple", height=28, font_size=10
-        ).pack(side=tk.LEFT)
-
-        # Blacklist Tarik Gudang Box
-        self.box_storage_withdraw_frame, wd_inner, self.lbl_storage_withdraw_title = self._make_obsidian_card(
-            container, "🚫 Daftar Blacklist Tarik Gudang (Item Ditinggal di Gudang)",
-            title_color="#EF4444", fill=tk.BOTH, expand=True, bottom_pad=4
-        )
-
-        btn_bar = ctk.CTkFrame(wd_inner, fg_color="transparent")
-        btn_bar.pack(fill=tk.X, pady=(0, 8))
-
-        self._make_obsidian_btn(
-            btn_bar, "✂️ Ikon Gudang",
-            command=lambda: self.crop_icon_dialog(target="storage_withdraw_blacklist", source_area="storage"),
-            variant="primary", height=30
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            btn_bar, "✂️ Ikon Tas",
-            command=lambda: self.crop_icon_dialog(target="storage_withdraw_blacklist", source_area="inventory"),
-            variant="secondary", height=30
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            btn_bar, "➕ Gambar",
-            command=lambda: self.add_whitelist_icon(target="storage_withdraw_blacklist"),
-            variant="secondary", height=30
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            btn_bar, "🔄 Refresh", command=self.refresh_storage_withdraw_blacklist_view,
-            variant="secondary", height=30, bold=False
-        ).pack(side=tk.LEFT)
-
-        self.storage_withdraw_blacklist_frame = ctk.CTkFrame(
-            wd_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
-        )
-        self.storage_withdraw_blacklist_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.refresh_storage_withdraw_blacklist_view()
-
     def _on_toggle_storage_withdraw_blacklist(self):
         self._on_toggle_blacklist_master(
             "storage_withdraw", self.var_storage_withdraw_blacklist_enabled, "Blacklist Tarik Gudang"
@@ -3027,92 +2577,6 @@ class FarmerGUI(ctk.CTk):
 
     def delete_storage_withdraw_blacklist_icon(self, path: Path):
         self._delete_blacklist_icon("storage_withdraw", path)
-
-    # =========================================================================
-    # TAB 6: Blacklist Jual Merchant NPC - Obsidian Dark
-    # =========================================================================
-    def _build_whitelist_tab(self):
-        _, container = self._make_scroll_page(self.tab_whitelist)
-
-        wrap_val = 380 if self.is_compact_mode else 720
-        desc_compact = (
-            "Aturan Jual ke Merchant NPC:\n"
-            "• 🚫 Blacklist: Item di daftar TIDAK dijual (aman di tas).\n"
-            "• ⚡ Item Lain: Langsung dijual ke toko NPC."
-        )
-        desc_normal = (
-            "Daftar item yang TIDAK BOLEH dijual ke Merchant NPC (Blacklist Toko):\n"
-            "• 🚫 BLACKLIST JUAL NPC: Item di daftar ini TIDAK AKAN dijual (tetap aman di tas, misal: Potion, Gear utama).\n"
-            "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan langsung dijual ke toko dan dikonfirmasi dengan tombol Enter."
-        )
-
-        _, rule_inner, _ = self._make_obsidian_card(container, bottom_pad=8)
-
-        desc = ctk.CTkLabel(
-            rule_inner,
-            text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 11),
-            text_color="#9CA3AF",
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        desc.pack(fill=tk.X, pady=(0, 8))
-        self._responsive_labels.append((desc, desc_compact, desc_normal))
-
-        self.var_merchant_blacklist_enabled = tk.BooleanVar(
-            value=self.config.get("merchant_blacklist", "blacklist_enabled", True)
-        )
-        cb_m_compact = "Aktifkan Blacklist Jual NPC (Jangan jual item blacklist)"
-        cb_m_normal = "Aktifkan Blacklist Jual NPC (Jangan jual item yang cocok dengan Ikon Blacklist)"
-
-        sw_row_m = ctk.CTkFrame(rule_inner, fg_color="transparent")
-        sw_row_m.pack(fill=tk.X, pady=(2, 0))
-        self.sw_merchant_bl = self._make_obsidian_switch(
-            sw_row_m,
-            variable=self.var_merchant_blacklist_enabled,
-            text="",
-            command=lambda: self._on_toggle_blacklist_master(
-                "merchant_blacklist", self.var_merchant_blacklist_enabled, "Blacklist Jual NPC"
-            )
-        )
-        self.sw_merchant_bl.configure(width=44)
-        self.sw_merchant_bl.pack(side=tk.LEFT, padx=(0, 6))
-        lbl_m = ctk.CTkLabel(
-            sw_row_m,
-            text=cb_m_compact if self.is_compact_mode else cb_m_normal,
-            text_color="#F3F4F6",
-            font=("Segoe UI", 11, "bold"),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        lbl_m.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._responsive_labels.append((lbl_m, cb_m_compact, cb_m_normal))
-
-        self.box_merchant_frame, merch_inner, self.lbl_merchant_bl_title = self._make_obsidian_card(
-            container, "🚫 Daftar Blacklist Jual NPC (Item Ditinggal di Tas)",
-            title_color="#EF4444", fill=tk.BOTH, expand=True, bottom_pad=4
-        )
-
-        bar = ctk.CTkFrame(merch_inner, fg_color="transparent")
-        bar.pack(fill=tk.X, pady=(0, 8))
-
-        self._make_obsidian_btn(
-            bar, "✂️ Tangkap Ikon Tas", command=lambda: self.crop_icon_dialog(target="merchant"),
-            variant="primary", height=30
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        self._make_obsidian_btn(
-            bar, "🔄 Refresh", command=self.refresh_whitelist_view,
-            variant="secondary", height=30, bold=False
-        ).pack(side=tk.LEFT)
-
-        self.whitelist_frame = ctk.CTkFrame(
-            merch_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
-        )
-        self.whitelist_frame.pack(fill=tk.BOTH, expand=True)
-
-        self.refresh_whitelist_view()
 
     def refresh_whitelist_view(self):
         self._refresh_blacklist_view("merchant_blacklist")
@@ -3284,7 +2748,9 @@ class FarmerGUI(ctk.CTk):
 
     def _refresh_blacklist_view(self, section_key: str):
         spec = self._BLACKLIST_UI_SPECS[section_key]
-        frame = getattr(self, spec["frame_attr"])
+        frame = getattr(self, spec["frame_attr"], None)
+        if frame is None:
+            return
         for widget in frame.winfo_children():
             widget.destroy()
 
@@ -3634,127 +3100,8 @@ class FarmerGUI(ctk.CTk):
     # TAB 6B: Auto Vending (Personal Store Automation) - Obsidian Dark
     # =========================================================================
     def _build_vending_tab(self):
-        _, container = self._make_scroll_page(self.tab_vending)
-
-        v_cfg = self.config.get("auto_vending", {}) or {}
-        wrap_val = 380 if self.is_compact_mode else 720
-        desc_compact = (
-            "Alur Auto Vending:\n"
-            "• Potong item tas + atur Tipe (Single/Bulk), Qty, & Harga.\n"
-            "• Klik Jalankan: tekan 'i' -> Vendor -> isi slot otomatis (SETA Off=24 / On=48)."
-        )
-        desc_normal = (
-            "Cara Kerja Auto Vending (Toko Personal / Vendor):\n"
-            "• Tahap Persiapan: Potong ikon item dari Tas lalu tentukan apakah item Single atau Bulk (Quantity + Harga Rupiah).\n"
-            "• Eksekusi Otomatis: Buka Inventory ('i') -> klik Vendor -> klik item terdaftar -> input Quantity (jika Bulk) & Harga + Enter.\n"
-            "• Item yang tidak terdaftar / dinonaktifkan akan dilewati otomatis. Kuota: 24 slot (SETA Off) / 48 slot (SETA On)."
-        )
-
-        _, cfg_inner, _ = self._make_obsidian_card(container, "🏪 PENGATURAN AUTO VENDING", title_color="#60A5FA", bottom_pad=8)
-
-        desc = ctk.CTkLabel(
-            cfg_inner,
-            text=desc_compact if self.is_compact_mode else desc_normal,
-            font=("Segoe UI", 11),
-            text_color="#9CA3AF",
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        desc.pack(fill=tk.X, pady=(0, 8))
-        self._responsive_labels.append((desc, desc_compact, desc_normal))
-
-        self.var_vending_seta = tk.BooleanVar(value=bool(v_cfg.get("seta_enabled", False)))
-
-        sw_row1 = ctk.CTkFrame(cfg_inner, fg_color="transparent")
-        sw_row1.pack(fill=tk.X, pady=(0, 8))
-        self.sw_vending_seta = self._make_obsidian_switch(
-            sw_row1, variable=self.var_vending_seta,
-            text="💎 SETA Aktif (48 Slot Vendor — jika OFF maksimal 24 Slot)",
-            command=self._save_vending_settings, text_color="#F59E0B"
-        )
-        self.sw_vending_seta.pack(side=tk.LEFT)
-
-        param_row = ctk.CTkFrame(cfg_inner, fg_color="transparent")
-        param_row.pack(fill=tk.X, pady=(0, 8))
-        ctk.CTkLabel(param_row, text="Akurasi Match:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
-        self.entry_vending_thresh = self._make_obsidian_entry(param_row, width=54, font_color="#60A5FA")
-        self.entry_vending_thresh.insert(0, str(v_cfg.get("match_threshold", 0.65)))
-        self.entry_vending_thresh.pack(side=tk.LEFT, padx=(4, 10))
-
-        sp_lvl = int(self.config.get("delays", "speed_level", 5) or 5)
-        self.lbl_vending_speed = ctk.CTkLabel(
-            param_row,
-            text=f"Kecepatan: Lv.{sp_lvl}/10",
-            font=("Consolas", 10, "bold"),
-            text_color="#34D399"
-        )
-        self.lbl_vending_speed.pack(side=tk.LEFT, padx=(0, 10))
-
-        self.lbl_vending_quota = ctk.CTkLabel(
-            param_row,
-            text=f"Kuota: {'48 Slot (SETA)' if v_cfg.get('seta_enabled', False) else '24 Slot'}",
-            font=("Consolas", 10, "bold"),
-            text_color="#F59E0B" if v_cfg.get("seta_enabled", False) else "#93C5FD"
-        )
-        self.lbl_vending_quota.pack(side=tk.LEFT)
-
-        coord_row = ctk.CTkFrame(cfg_inner, fg_color="transparent")
-        coord_row.pack(fill=tk.X, pady=(0, 8))
-        vx = int(v_cfg.get("vendor_btn_x", 0) or 0)
-        vy = int(v_cfg.get("vendor_btn_y", 0) or 0)
-        self.lbl_vendor_btn_pos = ctk.CTkLabel(
-            coord_row,
-            text=f"Tombol Vendor: ({vx}, {vy})" if (vx > 0 and vy > 0) else "Tombol Vendor: Auto-Detect",
-            font=("Consolas", 10),
-            text_color="#9CA3AF"
-        )
-        self.lbl_vendor_btn_pos.pack(side=tk.LEFT, padx=(0, 8))
-        self._make_obsidian_btn(
-            coord_row, "🎯 Kalibrasi Vendor", command=self._calibrate_vendor_button, variant="secondary", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            coord_row, "💾 Simpan", command=self._save_vending_settings, variant="success", height=28, font_size=10
-        ).pack(side=tk.LEFT)
-
-        quick_row = ctk.CTkFrame(cfg_inner, fg_color="transparent")
-        quick_row.pack(fill=tk.X)
-        ctk.CTkLabel(
-            quick_row, text="⚡ Aksi Cepat:", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF"
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        self._make_obsidian_btn(
-            quick_row, "🏪 Jalankan Vending",
-            command=lambda: self.run_specific_task("auto_vending"),
-            variant="success", height=28, font_size=10
-        ).pack(side=tk.LEFT)
-
-        # Registered Vending Items Card
-        _, list_inner, self.lbl_vending_card_title = self._make_obsidian_card(
-            container, "📦 Daftar Item Auto Vending (0 Aktif)", title_color="#10B981", fill=tk.BOTH, expand=True, bottom_pad=4
-        )
-
-        btn_bar = ctk.CTkFrame(list_inner, fg_color="transparent")
-        btn_bar.pack(fill=tk.X, pady=(0, 8))
-
-        self._make_obsidian_btn(
-            btn_bar, "✂️ Item Tas", command=lambda: self.crop_icon_dialog(target="vending_items"),
-            variant="primary", height=30, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            btn_bar, "➕ Gambar", command=lambda: self.add_whitelist_icon(target="vending_items"),
-            variant="secondary", height=30, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            btn_bar, "🔄 Refresh", command=self._refresh_vending_items_view,
-            variant="secondary", height=30, font_size=10, bold=False
-        ).pack(side=tk.LEFT)
-
-        self.vending_items_frame = ctk.CTkFrame(
-            list_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
-        )
-        self.vending_items_frame.pack(fill=tk.BOTH, expand=True)
-
-        self._refresh_vending_items_view()
+        from ui_tabs.vending_tab import build_vending_tab
+        build_vending_tab(self)
 
     def _calibrate_vendor_button(self):
         self.wm.activate_window()
@@ -3774,7 +3121,7 @@ class FarmerGUI(ctk.CTk):
             self.append_log(f"🏪 [Auto Vending] Posisi tombol Vendor disimpan: ({cx}, {cy}).")
             self.show_toast("✓ Posisi tombol Vendor disimpan!", level="success")
 
-        AreaSelectorWindow(self, "Tombol 'Vendor' di Inventory", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Tombol 'Vendor' di Inventory", 1, 1, client_img, on_saved)
 
     def _save_vending_settings(self, silent: bool = False):
         try:
@@ -3788,11 +3135,11 @@ class FarmerGUI(ctk.CTk):
 
             if hasattr(self, "lbl_vending_quota"):
                 self.lbl_vending_quota.configure(
-                    text=f"Kuota: {'48 Slot (SETA)' if seta_on else '24 Slot'}",
+                    text="Kuota: 24 Slot (SETA)" if seta_on else "Kuota: 12 Slot (Baris 1-2)",
                     text_color="#F59E0B" if seta_on else "#93C5FD"
                 )
             if not silent:
-                self.append_log(f"🏪 [Auto Vending] Pengaturan disimpan (SETA={'ON (48)' if seta_on else 'OFF (24)'}).")
+                self.append_log(f"🏪 [Auto Vending] Pengaturan disimpan (SETA={'ON (24)' if seta_on else 'OFF (12)'}).")
                 self.show_toast("✓ Pengaturan Auto Vending disimpan!", level="success")
         except Exception as e:
             if not silent:
@@ -3832,399 +3179,19 @@ class FarmerGUI(ctk.CTk):
                 messagebox.showerror("Error", f"Gagal menghapus item: {e}")
 
     def _open_vending_item_editor(self, filename: str):
-        v_cfg = self.config.data.setdefault("auto_vending", {})
-        items_meta = v_cfg.setdefault("items", {})
-        meta = items_meta.get(filename, {"enabled": True, "item_type": "single", "qty": 1, "price": 0})
-
-        dlg = ctk.CTkToplevel(self)
-        dlg.title(f"Atur Harga Vending: {Path(filename).stem}")
-        dlg.geometry("390x285")
-        dlg.configure(fg_color="#131822")
-        dlg.resizable(False, False)
-        dlg.transient(self)
-        dlg.grab_set()
-        self._enable_dark_title_bar(dlg)
-
-        ctk.CTkLabel(
-            dlg, text=f"🏪 Konfigurasi Item: {Path(filename).stem}",
-            font=("Segoe UI", 13, "bold"), text_color="#60A5FA"
-        ).pack(pady=(14, 8))
-
-        form = ctk.CTkFrame(dlg, fg_color="transparent")
-        form.pack(fill=tk.X, padx=22, pady=4)
-
-        var_type = tk.StringVar(value=str(meta.get("item_type", "single")).lower())
-
-        ctk.CTkLabel(form, text="Jenis Item:", font=("Segoe UI", 11), text_color="#F3F4F6").grid(row=0, column=0, sticky=tk.W, pady=6)
-        type_row = ctk.CTkFrame(form, fg_color="transparent")
-        type_row.grid(row=0, column=1, sticky=tk.W, padx=(10, 0), pady=6)
-
-        ctk.CTkLabel(form, text="Quantity Jual:", font=("Segoe UI", 11), text_color="#F3F4F6").grid(row=1, column=0, sticky=tk.W, pady=6)
-        entry_qty = self._make_obsidian_entry(form, width=160, font_color="#F59E0B")
-        entry_qty.insert(0, str(max(1, int(meta.get("qty", 1) or 1))))
-        entry_qty.grid(row=1, column=1, sticky=tk.W, padx=(10, 0), pady=6)
-
-        def _sync_qty_state():
-            if var_type.get() == "bulk":
-                entry_qty.configure(state="normal", fg_color="#0E121A")
-            else:
-                entry_qty.configure(state="disabled", fg_color="#1A2230")
-
-        ctk.CTkRadioButton(
-            type_row, text="Single (Satuan)", variable=var_type, value="single", command=_sync_qty_state,
-            font=("Segoe UI", 11), text_color="#F3F4F6", fg_color="#3B82F6"
-        ).pack(side=tk.LEFT, padx=(0, 10))
-        ctk.CTkRadioButton(
-            type_row, text="Bulk (Tumpuk)", variable=var_type, value="bulk", command=_sync_qty_state,
-            font=("Segoe UI", 11), text_color="#F3F4F6", fg_color="#3B82F6"
-        ).pack(side=tk.LEFT)
-        _sync_qty_state()
-
-        ctk.CTkLabel(form, text="Harga (Rupiah):", font=("Segoe UI", 11), text_color="#F3F4F6").grid(row=2, column=0, sticky=tk.W, pady=6)
-        entry_price = self._make_obsidian_entry(form, width=160, font_color="#34D399")
-        cur_price = int(meta.get("price", 0) or 0)
-        entry_price.insert(0, str(cur_price if cur_price > 0 else 1000))
-        entry_price.grid(row=2, column=1, sticky=tk.W, padx=(10, 0), pady=6)
-
-        ctk.CTkLabel(
-            dlg,
-            text="Bulk memotong jumlah (Enter) lalu isi harga (Enter).\nSingle langsung mengisi harga jual (Enter).",
-            font=("Segoe UI", 10), text_color="#9CA3AF"
-        ).pack(pady=(6, 10))
-
-        def save_item():
-            try:
-                itype = var_type.get()
-                qty_val = max(1, int(entry_qty.get().strip())) if itype == "bulk" else 1
-                price_str = entry_price.get().strip().replace(".", "").replace(",", "")
-                price_val = int(price_str)
-                if price_val <= 0:
-                    messagebox.showwarning("Harga Tidak Valid", "Harga Rupiah harus lebih besar dari 0.", parent=dlg)
-                    return
-                items_meta[filename] = {
-                    "enabled": bool(meta.get("enabled", True)),
-                    "item_type": itype,
-                    "qty": qty_val,
-                    "price": price_val,
-                }
-                self.config.save()
-                dlg.destroy()
-                self._refresh_vending_items_view()
-                self.append_log(
-                    f"🏪 [Auto Vending] '{Path(filename).stem}' disimpan: "
-                    f"{'Bulk x'+str(qty_val) if itype=='bulk' else 'Single'} @ {price_val:,} Rp."
-                )
-            except ValueError:
-                messagebox.showwarning("Input Tidak Valid", "Masukkan angka bulat yang valid untuk Quantity dan Harga.", parent=dlg)
-
-        btns = ctk.CTkFrame(dlg, fg_color="transparent")
-        btns.pack(pady=4)
-        self._make_obsidian_btn(btns, "💾 Simpan Item", command=save_item, variant="success", height=30).pack(side=tk.LEFT, padx=6)
-        self._make_obsidian_btn(btns, "Batal", command=dlg.destroy, variant="secondary", height=30, bold=False).pack(side=tk.LEFT, padx=6)
+        from ui_tabs.vending_tab import open_vending_item_editor
+        open_vending_item_editor(self, filename)
 
     def _refresh_vending_items_view(self):
-        if not hasattr(self, "vending_items_frame"):
-            return
-        for w in self.vending_items_frame.winfo_children():
-            w.destroy()
-
-        icons = self._get_ordered_blacklist_icons("auto_vending", self.config.vending_items_dir)
-        v_cfg = self.config.get("auto_vending", {}) or {}
-        items_meta = v_cfg.get("items", {}) or {}
-        active_cnt = sum(
-            1 for p in icons
-            if bool(items_meta.get(p.name, {}).get("enabled", True)) and int(items_meta.get(p.name, {}).get("price", 0) or 0) > 0
-        )
-
-        if hasattr(self, "lbl_vending_card_title"):
-            self.lbl_vending_card_title.configure(text=f"📦 Daftar Item Auto Vending ({active_cnt}/{len(icons)} Siap Jual)")
-
-        if not icons:
-            ctk.CTkLabel(
-                self.vending_items_frame,
-                text="Belum ada item Auto Vending.\nKlik '✂️ Item Tas' untuk memotong ikon & mengatur Qty/Harga jual.",
-                text_color="#9CA3AF",
-                font=("Segoe UI", 11)
-            ).pack(pady=30, padx=10)
-            return
-
-        list_scroll = ctk.CTkScrollableFrame(
-            self.vending_items_frame,
-            fg_color="transparent",
-            height=260,
-            scrollbar_button_color="#1F2937",
-            scrollbar_button_hover_color="#374151"
-        )
-        list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self._stabilize_scrollable_frame(list_scroll)
-
-        self._vending_item_images = []
-        self._vending_item_vars = []
-        total = len(icons)
-
-        for idx, p in enumerate(icons):
-            meta = items_meta.get(p.name, {})
-            is_enabled = bool(meta.get("enabled", True))
-            itype = str(meta.get("item_type", "single")).lower()
-            qty = max(1, int(meta.get("qty", 1) or 1))
-            price = int(meta.get("price", 0) or 0)
-
-            row = ctk.CTkFrame(list_scroll, fg_color="#161C28", corner_radius=7, border_width=1, border_color="#1F2937")
-            row.pack(fill=tk.X, padx=4, pady=3)
-            rpad = ctk.CTkFrame(row, fg_color="transparent")
-            rpad.pack(fill=tk.X, padx=8, pady=6)
-
-            var_en = tk.BooleanVar(value=is_enabled)
-            self._vending_item_vars.append(var_en)
-            sw_holder = ctk.CTkFrame(rpad, fg_color="transparent")
-            sw_holder.pack(side=tk.LEFT, padx=(0, 4))
-
-            try:
-                pil_img = Image.open(p)
-                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(30, 30))
-                self._vending_item_images.append(ctk_img)
-                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 8))
-            except Exception:
-                pass
-
-            # Right controls: [Edit] [Top] [▲] [▼] [Hapus]
-            self._make_obsidian_btn(
-                rpad, "Hapus", command=lambda path=p: self._delete_vending_item(path),
-                variant="secondary", height=26, width=46, font_size=10, bold=False
-            ).pack(side=tk.RIGHT)
-
-            btn_down = self._make_obsidian_btn(
-                rpad, "▼", command=lambda fn=p.name: self._move_vending_item(fn, "down"),
-                variant="secondary", height=26, width=22, font_size=10, bold=True
-            )
-            if idx == total - 1:
-                btn_down.configure(state="disabled")
-            btn_down.pack(side=tk.RIGHT, padx=(0, 2))
-
-            btn_up = self._make_obsidian_btn(
-                rpad, "▲", command=lambda fn=p.name: self._move_vending_item(fn, "up"),
-                variant="secondary", height=26, width=22, font_size=10, bold=True
-            )
-            if idx == 0:
-                btn_up.configure(state="disabled")
-            btn_up.pack(side=tk.RIGHT, padx=(0, 2))
-
-            btn_top = self._make_obsidian_btn(
-                rpad, "Top", command=lambda fn=p.name: self._move_vending_item(fn, "top"),
-                variant="secondary", height=26, width=30, font_size=9, bold=True
-            )
-            if idx == 0:
-                btn_top.configure(state="disabled")
-            btn_top.pack(side=tk.RIGHT, padx=(0, 2))
-
-            self._make_obsidian_btn(
-                rpad, "Edit", command=lambda fn=p.name: self._open_vending_item_editor(fn),
-                variant="primary", height=26, width=40, font_size=10, bold=True
-            ).pack(side=tk.RIGHT, padx=(0, 4))
-
-            info_col = ctk.CTkFrame(rpad, fg_color="transparent")
-            info_col.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
-
-            ctk.CTkLabel(
-                info_col,
-                text=f"{idx + 1}. {p.stem}",
-                font=("Segoe UI", 11, "bold"),
-                text_color="#F3F4F6" if (is_enabled and price > 0) else "#9CA3AF",
-                anchor="w"
-            ).pack(anchor="w")
-
-            if price <= 0:
-                badge_txt, badge_fg, badge_tc = "Belum atur harga", "#45121B", "#FCA5A5"
-            elif not is_enabled:
-                badge_txt, badge_fg, badge_tc = "Nonaktif • Skip", "#1F2937", "#9CA3AF"
-            else:
-                kind = f"Bulk x{qty}" if itype == "bulk" else "Single"
-                badge_txt = f"{kind} • {price:,} Rp"
-                badge_fg, badge_tc = "#0D2F26", "#34D399"
-
-            bwrap = ctk.CTkFrame(info_col, fg_color=badge_fg, corner_radius=5)
-            bwrap.pack(anchor="w", pady=(3, 0))
-            ctk.CTkLabel(
-                bwrap, text=badge_txt, font=("Segoe UI", 9, "bold"),
-                fg_color="transparent", text_color=badge_tc, height=16
-            ).pack(padx=8, pady=2)
-
-            sw = self._make_obsidian_switch(
-                sw_holder, variable=var_en, text="",
-                command=lambda fn=p.name, v=var_en: self._toggle_vending_item(fn, v)
-            )
-            sw.configure(width=40)
-            sw.pack()
+        from ui_tabs.vending_tab import refresh_vending_items_view
+        refresh_vending_items_view(self)
 
     # =========================================================================
     # TAB 6C: Repair Durability & Auto Expand Arrow (#38, #39) - Obsidian Dark
     # =========================================================================
     def _build_combat_tools_tab(self):
-        _, container = self._make_scroll_page(self.tab_tools)
-
-        dur_cfg = self.config.get("durability_guard", {}) or {}
-        arr_cfg = self.config.get("arrow_expand", {}) or {}
-        valid_keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "e", "r", "f",
-                      "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10"]
-
-        # 0. Shared Interval Card (Repair & Arrow run together in 1 Inventory open)
-        _, iv_inner, _ = self._make_obsidian_card(
-            container, "⏱️ INTERVAL CEK BERSAMA (REPAIR & ARROW)", title_color="#60A5FA", bottom_pad=8
-        )
-        iv_row = ctk.CTkFrame(iv_inner, fg_color="transparent")
-        iv_row.pack(fill=tk.X)
-        ctk.CTkLabel(iv_row, text="Interval Cek (dtk):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
-        shared_iv = dur_cfg.get("check_interval_sec", arr_cfg.get("check_interval_sec", 60.0))
-        self.entry_tools_interval = self._make_obsidian_entry(iv_row, width=60, font_color="#60A5FA")
-        self.entry_tools_interval.insert(0, str(shared_iv))
-        self.entry_tools_interval.pack(side=tk.LEFT, padx=(6, 10))
-        self._make_obsidian_btn(
-            iv_row, "💾 Simpan", command=self._save_combat_tools_settings,
-            variant="success", height=26, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 10))
-        ctk.CTkLabel(
-            iv_row,
-            text="Repair & Arrow memakai interval sama (1x buka Inventory).",
-            font=("Segoe UI", 10),
-            text_color="#9CA3AF"
-        ).pack(side=tk.LEFT)
-
-        # 1. Auto Repair Durability Card (#38)
-        _, dur_inner, _ = self._make_obsidian_card(
-            container, "🔧 AUTO REPAIR DURABILITY SENJATA", title_color="#F59E0B", bottom_pad=8
-        )
-
-        self.var_durability_enabled = tk.BooleanVar(value=bool(dur_cfg.get("enabled", False)))
-        sw_d_row = ctk.CTkFrame(dur_inner, fg_color="transparent")
-        sw_d_row.pack(fill=tk.X, pady=(0, 6))
-        self.sw_durability_enabled = self._make_obsidian_switch(
-            sw_d_row,
-            variable=self.var_durability_enabled,
-            text="🔧 Aktifkan Auto Repair Durability (Hunt / Skill / Guard / Repair & Arrow)",
-            command=self._save_combat_tools_settings,
-            text_color="#F59E0B"
-        )
-        self.sw_durability_enabled.pack(side=tk.LEFT)
-
-        dur_param = ctk.CTkFrame(dur_inner, fg_color="transparent")
-        dur_param.pack(fill=tk.X, pady=(0, 6))
-
-        ctk.CTkLabel(dur_param, text="Batas (<=):", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
-        self.entry_dur_threshold = self._make_obsidian_entry(dur_param, width=48, font_color="#FCA5A5")
-        self.entry_dur_threshold.insert(0, str(dur_cfg.get("threshold", 5)))
-        self.entry_dur_threshold.pack(side=tk.LEFT, padx=(4, 10))
-
-        ctk.CTkLabel(dur_param, text="Key Repair:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
-        self.combo_dur_key = self._make_obsidian_combo(dur_param, valid_keys, width=68)
-        cur_rk = str(dur_cfg.get("repair_key", "8")).lower()
-        self.combo_dur_key.set(cur_rk if cur_rk in valid_keys else "8")
-        self.combo_dur_key.pack(side=tk.LEFT, padx=(4, 0))
-
-        dur_coord = ctk.CTkFrame(dur_inner, fg_color="transparent")
-        dur_coord.pack(fill=tk.X, pady=(0, 6))
-        wx = int(dur_cfg.get("weapon_x", 0) or 0)
-        wy = int(dur_cfg.get("weapon_y", 0) or 0)
-        self.lbl_dur_weapon_pos = ctk.CTkLabel(
-            dur_coord,
-            text=f"Slot Senjata: ({wx}, {wy})" if (wx > 0 and wy > 0) else "Slot Senjata: Auto (Relatif Inventory)",
-            font=("Consolas", 10),
-            text_color="#9CA3AF"
-        )
-        self.lbl_dur_weapon_pos.pack(side=tk.LEFT, padx=(0, 12))
-
-        tb = dur_cfg.get("tooltip_box", {}) or {}
-        tw, th = int(tb.get("w", 0) or 0), int(tb.get("h", 0) or 0)
-        tx, ty = int(tb.get("x", 0) or 0), int(tb.get("y", 0) or 0)
-        self.lbl_dur_tooltip_pos = ctk.CTkLabel(
-            dur_coord,
-            text=f"Tooltip: ({tx},{ty} {tw}x{th})" if (tw > 10 and th > 10) else "Tooltip: Auto (Dalam Inventory)",
-            font=("Consolas", 10),
-            text_color="#9CA3AF"
-        )
-        self.lbl_dur_tooltip_pos.pack(side=tk.LEFT)
-
-        dur_btns = ctk.CTkFrame(dur_inner, fg_color="transparent")
-        dur_btns.pack(fill=tk.X, pady=(0, 4))
-        self._make_obsidian_btn(
-            dur_btns, "🎯 Kalibrasi Senjata", command=self._calibrate_weapon_slot,
-            variant="secondary", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            dur_btns, "📐 Area Tooltip", command=self._calibrate_weapon_tooltip_box,
-            variant="secondary", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            dur_btns, "🔧 Tes & Repair", command=lambda: self.run_specific_task("check_repair_durability"),
-            variant="warning", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            dur_btns, "💾 Simpan", command=self._save_combat_tools_settings,
-            variant="success", height=28, font_size=10
-        ).pack(side=tk.LEFT)
-
-        self.lbl_durability_status = ctk.CTkLabel(
-            dur_inner,
-            text="Status Durability: Standby (Klik 'Tes & Repair' untuk uji pembacaan tooltip)",
-            font=("Consolas", 10),
-            text_color="#9CA3AF",
-            anchor=tk.W
-        )
-        self.lbl_durability_status.pack(fill=tk.X, pady=(4, 0))
-
-        # 2. Auto Expand Arrow Card (#39)
-        _, arr_inner, self.lbl_arrow_card_title = self._make_obsidian_card(
-            container, "🏹 AUTO EXPAND ARROW (PACK x3 / x10)", title_color="#10B981", fill=tk.BOTH, expand=True, bottom_pad=4
-        )
-
-        self.var_arrow_enabled = tk.BooleanVar(value=bool(arr_cfg.get("enabled", False)))
-        sw_a_row = ctk.CTkFrame(arr_inner, fg_color="transparent")
-        sw_a_row.pack(fill=tk.X, pady=(0, 6))
-        self.sw_arrow_enabled = self._make_obsidian_switch(
-            sw_a_row,
-            variable=self.var_arrow_enabled,
-            text="🏹 Aktifkan Auto Expand Arrow (Klik kanan arrow pack saat slot kosong mencukupi)",
-            command=self._save_combat_tools_settings,
-            text_color="#10B981"
-        )
-        self.sw_arrow_enabled.pack(side=tk.LEFT)
-
-        arr_param = ctk.CTkFrame(arr_inner, fg_color="transparent")
-        arr_param.pack(fill=tk.X, pady=(0, 8))
-        ctk.CTkLabel(arr_param, text="Akurasi Match:", font=("Segoe UI", 10), text_color="#9CA3AF").pack(side=tk.LEFT)
-        self.entry_arr_thresh = self._make_obsidian_entry(arr_param, width=54, font_color="#34D399")
-        self.entry_arr_thresh.insert(0, str(arr_cfg.get("match_threshold", 0.50)))
-        self.entry_arr_thresh.pack(side=tk.LEFT, padx=(4, 10))
-
-        self._make_obsidian_btn(
-            arr_param, "💾 Simpan", command=self._save_combat_tools_settings,
-            variant="success", height=28, font_size=10
-        ).pack(side=tk.LEFT)
-
-        arr_bar = ctk.CTkFrame(arr_inner, fg_color="transparent")
-        arr_bar.pack(fill=tk.X, pady=(0, 8))
-        self._make_obsidian_btn(
-            arr_bar, "✂️ Item Tas", command=lambda: self.crop_icon_dialog(target="arrow_packs"),
-            variant="primary", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            arr_bar, "➕ Gambar", command=lambda: self.add_whitelist_icon(target="arrow_packs"),
-            variant="secondary", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            arr_bar, "🏹 Expand Sekarang", command=lambda: self.run_specific_task("expand_arrow"),
-            variant="success", height=28, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            arr_bar, "🔄 Refresh", command=self._refresh_arrow_packs_view,
-            variant="secondary", height=28, font_size=10, bold=False
-        ).pack(side=tk.LEFT)
-
-        self.arrow_packs_frame = ctk.CTkFrame(
-            arr_inner, fg_color="#0E121A", corner_radius=8, border_width=1, border_color="#1F2937"
-        )
-        self.arrow_packs_frame.pack(fill=tk.BOTH, expand=True)
-
-        self._refresh_arrow_packs_view()
+        from ui_tabs.combat_tools_tab import build_combat_tools_tab
+        build_combat_tools_tab(self)
 
     def _calibrate_weapon_slot(self):
         self.wm.activate_window()
@@ -4244,7 +3211,7 @@ class FarmerGUI(ctk.CTk):
             self.append_log(f"🔧 [Durability] Koordinat slot senjata disimpan: ({wx}, {wy}).")
             self.show_toast("✓ Koordinat slot senjata disimpan!", level="success")
 
-        AreaSelectorWindow(self, "Slot Senjata di Inventory", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Slot Senjata di Inventory", 1, 1, client_img, on_saved)
 
     def _calibrate_weapon_tooltip_box(self):
         self.wm.activate_window()
@@ -4263,9 +3230,11 @@ class FarmerGUI(ctk.CTk):
             self.append_log(f"📐 [Durability] Area Tooltip senjata disimpan: ({x1},{y1}) {w}x{h}.")
             self.show_toast("✓ Area Tooltip senjata berhasil disimpan!", level="success")
 
-        AreaSelectorWindow(self, "Area Muncul Tooltip Durability Senjata", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Area Muncul Tooltip Durability Senjata", 1, 1, client_img, on_saved)
 
     def _save_combat_tools_settings(self, silent: bool = False):
+        if not hasattr(self, "entry_tools_interval"):
+            return
         try:
             shared_interval = max(5.0, float(self.entry_tools_interval.get().strip()))
 
@@ -4330,127 +3299,8 @@ class FarmerGUI(ctk.CTk):
                 messagebox.showerror("Error", f"Gagal menghapus: {e}")
 
     def _refresh_arrow_packs_view(self):
-        if not hasattr(self, "arrow_packs_frame"):
-            return
-        for w in self.arrow_packs_frame.winfo_children():
-            w.destroy()
-
-        icons = self._get_ordered_blacklist_icons("arrow_expand", self.config.arrow_packs_dir)
-        arr_cfg = self.config.get("arrow_expand", {}) or {}
-        items_meta = arr_cfg.get("items", {}) or {}
-        active_cnt = sum(1 for p in icons if bool(items_meta.get(p.name, {}).get("enabled", True)))
-
-        if hasattr(self, "lbl_arrow_card_title"):
-            self.lbl_arrow_card_title.configure(text=f"🏹 Daftar Arrow Pack ({active_cnt}/{len(icons)} Aktif)")
-
-        if not icons:
-            ctk.CTkLabel(
-                self.arrow_packs_frame,
-                text="Belum ada ikon arrow pack.\nKlik '✂️ Item Tas' atau '➕ Gambar' untuk mendaftarkan.",
-                text_color="#9CA3AF",
-                font=("Segoe UI", 11)
-            ).pack(pady=24, padx=10)
-            return
-
-        list_scroll = ctk.CTkScrollableFrame(
-            self.arrow_packs_frame,
-            fg_color="transparent",
-            height=190,
-            scrollbar_button_color="#1F2937",
-            scrollbar_button_hover_color="#374151"
-        )
-        list_scroll.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self._stabilize_scrollable_frame(list_scroll)
-
-        self._arrow_pack_images = []
-        self._arrow_pack_vars = []
-        total = len(icons)
-
-        for idx, p in enumerate(icons):
-            meta = items_meta.get(p.name, {})
-            is_enabled = bool(meta.get("enabled", True))
-            default_sz = 3 if ("x3" in p.stem.lower() or p.stem.endswith("3")) else 10
-            pack_size = max(1, int(meta.get("pack_size", default_sz) or default_sz))
-
-            row = ctk.CTkFrame(list_scroll, fg_color="#161C28", corner_radius=7, border_width=1, border_color="#1F2937")
-            row.pack(fill=tk.X, padx=4, pady=3)
-            rpad = ctk.CTkFrame(row, fg_color="transparent")
-            rpad.pack(fill=tk.X, padx=8, pady=6)
-
-            var_en = tk.BooleanVar(value=is_enabled)
-            self._arrow_pack_vars.append(var_en)
-            sw_holder = ctk.CTkFrame(rpad, fg_color="transparent")
-            sw_holder.pack(side=tk.LEFT, padx=(0, 4))
-
-            try:
-                pil_img = Image.open(p)
-                ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(30, 30))
-                self._arrow_pack_images.append(ctk_img)
-                ctk.CTkLabel(rpad, image=ctk_img, text="").pack(side=tk.LEFT, padx=(0, 8))
-            except Exception:
-                pass
-
-            self._make_obsidian_btn(
-                rpad, "Hapus", command=lambda path=p: self._delete_arrow_pack(path),
-                variant="secondary", height=26, width=46, font_size=10, bold=False
-            ).pack(side=tk.RIGHT)
-
-            btn_down = self._make_obsidian_btn(
-                rpad, "▼", command=lambda fn=p.name: self._move_arrow_pack(fn, "down"),
-                variant="secondary", height=26, width=22, font_size=10, bold=True
-            )
-            if idx == total - 1:
-                btn_down.configure(state="disabled")
-            btn_down.pack(side=tk.RIGHT, padx=(0, 2))
-
-            btn_up = self._make_obsidian_btn(
-                rpad, "▲", command=lambda fn=p.name: self._move_arrow_pack(fn, "up"),
-                variant="secondary", height=26, width=22, font_size=10, bold=True
-            )
-            if idx == 0:
-                btn_up.configure(state="disabled")
-            btn_up.pack(side=tk.RIGHT, padx=(0, 2))
-
-            btn_top = self._make_obsidian_btn(
-                rpad, "Top", command=lambda fn=p.name: self._move_arrow_pack(fn, "top"),
-                variant="secondary", height=26, width=30, font_size=9, bold=True
-            )
-            if idx == 0:
-                btn_top.configure(state="disabled")
-            btn_top.pack(side=tk.RIGHT, padx=(0, 2))
-
-            self._make_obsidian_btn(
-                rpad, f"Isi:{pack_size}", command=lambda fn=p.name: self._toggle_arrow_pack_size(fn),
-                variant="primary", height=26, width=44, font_size=10, bold=True
-            ).pack(side=tk.RIGHT, padx=(0, 4))
-
-            info_col = ctk.CTkFrame(rpad, fg_color="transparent")
-            info_col.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
-
-            ctk.CTkLabel(
-                info_col,
-                text=f"{idx + 1}. {p.stem}",
-                font=("Segoe UI", 11, "bold"),
-                text_color="#F3F4F6" if is_enabled else "#9CA3AF",
-                anchor="w"
-            ).pack(anchor="w")
-
-            badge_txt = f"Min ≥ {pack_size} Slot Kosong" if is_enabled else "Nonaktif • Skip"
-            badge_fg = "#0D2F26" if is_enabled else "#1F2937"
-            badge_tc = "#34D399" if is_enabled else "#9CA3AF"
-            bwrap = ctk.CTkFrame(info_col, fg_color=badge_fg, corner_radius=5)
-            bwrap.pack(anchor="w", pady=(3, 0))
-            ctk.CTkLabel(
-                bwrap, text=badge_txt, font=("Segoe UI", 9, "bold"),
-                fg_color="transparent", text_color=badge_tc, height=16
-            ).pack(padx=8, pady=2)
-
-            sw = self._make_obsidian_switch(
-                sw_holder, variable=var_en, text="",
-                command=lambda fn=p.name, v=var_en: self._toggle_arrow_pack(fn, v)
-            )
-            sw.configure(width=40)
-            sw.pack()
+        from ui_tabs.combat_tools_tab import refresh_arrow_packs_view
+        refresh_arrow_packs_view(self)
 
     # =========================================================================
     # TAB 7: Auto Skill (Smart Combo & Timer Interval) - Obsidian Dark
@@ -4477,7 +3327,7 @@ class FarmerGUI(ctk.CTk):
         top_sw2 = ctk.CTkFrame(top_inner, fg_color="transparent")
         top_sw2.pack(fill=tk.X, pady=(2, 8))
         self.sw_skill_sync = self._make_obsidian_switch(
-            top_sw2, variable=self.var_skill_sync_hunt, text="⚔️ Sinkronkan dengan Mode Auto Hunt",
+            top_sw2, variable=self.var_skill_sync_hunt, text="🔥 Sinkronkan dengan Mode Auto Hunt",
             command=self._save_skill_settings, text_color="#D1D5DB", bold=False
         )
         self.sw_skill_sync.pack(side=tk.LEFT)
@@ -4669,7 +3519,7 @@ class FarmerGUI(ctk.CTk):
         self.var_hunt_f_interval = tk.StringVar(value=str(f_cfg.get("interval", 1.0)))
 
         _, hunt_inner_card, _ = self._make_obsidian_card(
-            container, "🗡️ AKSI HUNTING DASAR (E / R / F)", title_color="#F59E0B", bottom_pad=8
+            container, "🔥 AKSI HUNTING DASAR (E / R / F)", title_color="#F59E0B", bottom_pad=8
         )
 
         hunt_inner = ctk.CTkFrame(hunt_inner_card, fg_color="transparent")
@@ -4711,7 +3561,7 @@ class FarmerGUI(ctk.CTk):
             setattr(self, cd_attr_name, lbl_cd)
 
         make_hunt_col(hunt_inner, "E", "🎯 E", self.var_hunt_e_en, self.var_hunt_e_interval, "lbl_hunt_e_cd")
-        make_hunt_col(hunt_inner, "R", "⚔️ R", self.var_hunt_r_en, self.var_hunt_r_interval, "lbl_hunt_r_cd")
+        make_hunt_col(hunt_inner, "R", "🔥 R", self.var_hunt_r_en, self.var_hunt_r_interval, "lbl_hunt_r_cd")
         make_hunt_col(hunt_inner, "F", "📦 F", self.var_hunt_f_en, self.var_hunt_f_interval, "lbl_hunt_f_cd")
 
         # Body container
@@ -4737,8 +3587,8 @@ class FarmerGUI(ctk.CTk):
             text_color="#F3F4F6"
         )
         self.combo_notebook.pack(fill=tk.BOTH, expand=True)
-        self.tab_combo_attack = self.combo_notebook.add("⚔️ Combo Skill Serang")
-        self.tab_combo_buff = self.combo_notebook.add("🛡️ Auto Buff (Floating Bar)")
+        self.tab_combo_attack = self.combo_notebook.add("🔥 Combo Skill Serang")
+        self.tab_combo_buff = self.combo_notebook.add("🔮 Auto Buff (Floating Bar)")
 
         # --- SUB-TAB 1: COMBO SERANG ---
         combo_bar_ctrl = ctk.CTkFrame(
@@ -4868,7 +3718,7 @@ class FarmerGUI(ctk.CTk):
         bbar_r1.pack(fill=tk.X, pady=(0, 6))
 
         self.sw_buff_en = self._make_obsidian_switch(
-            bbar_r1, variable=self.var_buff_enabled, text="🛡️ Aktifkan Auto Buff",
+            bbar_r1, variable=self.var_buff_enabled, text="🔮 Aktifkan Auto Buff",
             command=self._save_skill_settings, text_color="#10B981"
         )
         self.sw_buff_en.pack(side=tk.LEFT, padx=(0, 8))
@@ -5260,7 +4110,7 @@ class FarmerGUI(ctk.CTk):
 
             ctk.CTkLabel(
                 hdr,
-                text=f"⚔️ #{idx + 1} • {item.get('name', f'Skill {idx+1}')}",
+                text=f"🔥 #{idx + 1} • {item.get('name', f'Skill {idx+1}')}",
                 text_color="#60A5FA",
                 font=("Segoe UI", 11, "bold")
             ).pack(side=tk.LEFT)
@@ -5373,7 +4223,7 @@ class FarmerGUI(ctk.CTk):
                 ).pack(side=tk.LEFT, padx=(0, 6))
 
             self._make_obsidian_btn(r2, "📸 Ambil Slot", command=lambda i=idx: self.capture_skill_icon_from_slot(i), variant="success", height=26, font_size=10).pack(side=tk.LEFT, padx=(0, 4))
-            self._make_obsidian_btn(r2, "✂️ Crop", command=lambda i=idx: self.capture_skill_icon_manual(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT, padx=(0, 4))
+            self._make_obsidian_btn(r2, "📷 Crop", command=lambda i=idx: self.capture_skill_icon_manual(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT, padx=(0, 4))
             self._make_obsidian_btn(r2, "📍 Set Slot", command=lambda i=idx: self.calibrate_single_skill_slot(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT)
 
             # Slot box / position pill on clean footer line
@@ -5442,7 +4292,7 @@ class FarmerGUI(ctk.CTk):
             title_msg = "Pilih Seluruh Bar Quickslot VERTIKAL (2 Kolom x 10 Baris: Kiri F1-F10, Kanan 1-0)"
         else:
             title_msg = "Pilih Seluruh Bar Quickslot HORIZONTAL (10 Kolom x 2 Baris: Atas 1-0, Bawah F1-F10)"
-        AreaSelectorWindow(self, title_msg, cols, rows, client_img, on_saved)
+        _get_area_selector_cls()(self, title_msg, cols, rows, client_img, on_saved)
 
     def calibrate_single_skill_slot(self, idx: int):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -5462,7 +4312,7 @@ class FarmerGUI(ctk.CTk):
                 self.append_log(f"⚡ [Auto Skill] Slot #{idx+1} box dikalibrasi: X={x1}, Y={y1}, W={w}, H={h}")
                 self.show_toast(f"✓ Area Slot #{idx+1} berhasil disimpan!", level="success")
 
-        AreaSelectorWindow(self, f"Pilih Kotak Slot untuk Combo #{idx+1}", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, f"Pilih Kotak Slot untuk Combo #{idx+1}", 1, 1, client_img, on_saved)
 
     def capture_skill_icon_from_slot(self, idx: int):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -5479,7 +4329,7 @@ class FarmerGUI(ctk.CTk):
             messagebox.showwarning(
                 "Slot Belum Dikalibrasi",
                 f"Kotak slot untuk #{idx+1} belum diketahui.\n"
-                f"Silakan Kalibrasi Bar Skill (10 Slot) terlebih dahulu, atau gunakan tombol '✂️ Crop Manual'."
+                f"Silakan Kalibrasi Bar Skill (10 Slot) terlebih dahulu, atau gunakan tombol '📷 Crop Manual'."
             )
             return
 
@@ -5525,7 +4375,7 @@ class FarmerGUI(ctk.CTk):
             self.append_log(f"⚡ [Auto Skill] Icon aktif #{idx+1} manual crop berhasil ke {rel_path}.")
             self.show_toast(f"✓ Icon aktif #{idx+1} berhasil disimpan!", level="success")
 
-        AreaSelectorWindow(self, f"Crop Icon Skill Aktif #{idx+1} (Drag Kotak Icon)", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, f"Crop Icon Skill Aktif #{idx+1} (Drag Kotak Icon)", 1, 1, client_img, on_saved)
 
     def _test_detect_combo_skills(self):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -5623,7 +4473,7 @@ class FarmerGUI(ctk.CTk):
                 f"Macro akan memonitor HP bar dan status target di area ini agar tidak spam skill saat target kosong."
             )
 
-        AreaSelectorWindow(self, "Pilih Kotak Target Monster (Tempat Nama & HP Monster Muncul di Layar)", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Pilih Kotak Target Monster (Tempat Nama & HP Monster Muncul di Layar)", 1, 1, client_img, on_saved)
 
     def _test_detect_target_monster(self):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -5690,7 +4540,7 @@ class FarmerGUI(ctk.CTk):
                 f"Macro akan memonitor kemunculan icon buff di area ini."
             )
 
-        AreaSelectorWindow(self, "Pilih Area Floating Buff (Tempat Icon Buff Muncul di Layar)", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Pilih Area Floating Buff (Tempat Icon Buff Muncul di Layar)", 1, 1, client_img, on_saved)
 
     def _add_buff_item(self):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -5774,7 +4624,7 @@ class FarmerGUI(ctk.CTk):
 
             ctk.CTkLabel(
                 hdr,
-                text=f"🛡️ #{idx + 1} • {item.get('name', f'Buff {idx+1}')}",
+                text=f"🔮 #{idx + 1} • {item.get('name', f'Buff {idx+1}')}",
                 text_color="#10B981",
                 font=("Segoe UI", 11, "bold")
             ).pack(side=tk.LEFT)
@@ -5891,7 +4741,7 @@ class FarmerGUI(ctk.CTk):
                 ).pack(side=tk.LEFT, padx=(0, 6))
 
             self._make_obsidian_btn(r2, "📸 Ambil Slot", command=lambda i=idx: self.capture_buff_icon_from_slot(i), variant="success", height=26, font_size=10).pack(side=tk.LEFT, padx=(0, 4))
-            self._make_obsidian_btn(r2, "✂️ Crop Floating", command=lambda i=idx: self.capture_buff_icon_from_floating(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT)
+            self._make_obsidian_btn(r2, "📷 Crop Floating", command=lambda i=idx: self.capture_buff_icon_from_floating(i), variant="secondary", height=26, font_size=10, bold=False).pack(side=tk.LEFT)
 
             self._buff_row_vars.append({
                 "id": item.get("id", f"buff_{idx+1}"),
@@ -5919,7 +4769,7 @@ class FarmerGUI(ctk.CTk):
             messagebox.showwarning(
                 "Slot Belum Dikalibrasi",
                 f"Kotak slot untuk Buff #{idx+1} belum diketahui.\n"
-                f"Silakan Kalibrasi Bar Skill terlebih dahulu pada tab Combo Serang, atau gunakan tombol '✂️ Crop dari Floating Buff'."
+                f"Silakan Kalibrasi Bar Skill terlebih dahulu pada tab Combo Serang, atau gunakan tombol '📷 Crop dari Floating Buff'."
             )
             return
 
@@ -5967,7 +4817,7 @@ class FarmerGUI(ctk.CTk):
             self.append_log(f"🛡️ [Auto Buff] Icon buff #{idx+1} berhasil di-crop dari floating area ke {rel_path}.")
             self.show_toast(f"✓ Icon Buff #{idx+1} berhasil disimpan!", level="success")
 
-        AreaSelectorWindow(self, f"Crop Icon Buff #{idx+1} dari Floating Buff Bar", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, f"Crop Icon Buff #{idx+1} dari Floating Buff Bar", 1, 1, client_img, on_saved)
 
     def _test_detect_buffs(self):
         self._apply_skill_gui_to_config(save_to_disk=False)
@@ -6014,6 +4864,8 @@ class FarmerGUI(ctk.CTk):
         messagebox.showinfo("Hasil Cek Floating Buff", f"Status buff saat ini di Floating Buff Area:\n\n{res_text}")
 
     def _apply_skill_gui_to_config(self, save_to_disk=False):
+        if not hasattr(self, "var_skill_enabled"):
+            return
         if "auto_skill" not in self.config.data:
             self.config.data["auto_skill"] = dict(DEFAULT_SKILL_CONFIG)
 
@@ -6457,7 +5309,7 @@ class FarmerGUI(ctk.CTk):
 
         # 3. Emergency Protect / Heal Skill Section Card
         _, prot_inner, _ = self._make_obsidian_card(
-            container, "🛡️ SKILL PROTEKSI DARURAT", title_color="#F59E0B", bottom_pad=8
+            container, "🔰 SKILL PROTEKSI DARURAT", title_color="#F59E0B", bottom_pad=8
         )
 
         ctk.CTkLabel(
@@ -6584,7 +5436,7 @@ class FarmerGUI(ctk.CTk):
         # 4b. Anti Naik Level (EXP Guard - Bar Tengah Bawah)
         exp_cfg = self.config.get("exp_guard", {}) or {}
         _, exp_inner, _ = self._make_obsidian_card(
-            container, "🛡️ ANTI NAIK LEVEL (EXP GUARD - BAR BAWAH)", title_color="#10B981", bottom_pad=8
+            container, "🔒 ANTI NAIK LEVEL (EXP GUARD - BAR BAWAH)", title_color="#10B981", bottom_pad=8
         )
 
         self.var_exp_guard_enabled = tk.BooleanVar(value=bool(exp_cfg.get("enabled", False)))
@@ -6593,7 +5445,7 @@ class FarmerGUI(ctk.CTk):
         self.sw_exp_guard = self._make_obsidian_switch(
             exp_sw_row,
             variable=self.var_exp_guard_enabled,
-            text="🛡️ Aktifkan Anti Naik Level (Pantau EXP agar tidak menyentuh 100%)",
+            text="🔒 Aktifkan Anti Naik Level (Pantau EXP agar tidak menyentuh 100%)",
             command=self._save_pot_settings,
             text_color="#10B981"
         )
@@ -6843,7 +5695,7 @@ class FarmerGUI(ctk.CTk):
             self.append_log(f"🧪 [Auto Pot] Kotak HP berhasil dikalibrasi: X={x1}, Y={y1}, W={w}, H={h}.")
             self.show_toast("✓ Area HP Bar berhasil disimpan!", level="success")
 
-        AreaSelectorWindow(self, "Pilih Kotak HP Bar (Drag dari Kiri-Atas ke Kanan-Bawah)", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Pilih Kotak HP Bar (Drag dari Kiri-Atas ke Kanan-Bawah)", 1, 1, client_img, on_saved)
 
     def calibrate_tp_box(self):
         self.wm.activate_window()
@@ -6864,7 +5716,7 @@ class FarmerGUI(ctk.CTk):
             self.append_log(f"🧪 [Auto Pot] Kotak TP berhasil dikalibrasi: X={x1}, Y={y1}, W={w}, H={h}.")
             self.show_toast("✓ Area TP Bar berhasil disimpan!", level="success")
 
-        AreaSelectorWindow(self, "Pilih Kotak TP Bar (Drag dari Kiri-Atas ke Kanan-Bawah)", 1, 1, client_img, on_saved)
+        _get_area_selector_cls()(self, "Pilih Kotak TP Bar (Drag dari Kiri-Atas ke Kanan-Bawah)", 1, 1, client_img, on_saved)
 
     def auto_detect_pot_bars(self):
         self.wm.activate_window()
@@ -6988,7 +5840,7 @@ class FarmerGUI(ctk.CTk):
                 prot_color = "#10B981" if hp_pct > prot_thresh else "#F59E0B"
                 prot_tag = "[Standby]"
             if hasattr(self, "lbl_protect_status"):
-                self.lbl_protect_status.configure(text=f"🛡️ Protect/Heal Status: {prot_tag}", text_color=prot_color)
+                self.lbl_protect_status.configure(text=f"🔰 Protect/Heal Status: {prot_tag}", text_color=prot_color)
 
             if hp_pct <= hp_thresh:
                 color = "#EF4444"
@@ -7021,7 +5873,7 @@ class FarmerGUI(ctk.CTk):
             if hasattr(self, "lbl_dash_hp_pct"):
                 self.lbl_dash_hp_pct.configure(text="Standby / N/A", text_color="#9CA3AF")
             if hasattr(self, "lbl_protect_status"):
-                self.lbl_protect_status.configure(text="🛡️ Protect/Heal: Standby", text_color="#9CA3AF")
+                self.lbl_protect_status.configure(text="🔰 Protect/Heal: Standby", text_color="#9CA3AF")
 
         if tp_pct is not None:
             if tp_pct <= tp_thresh:
@@ -7247,308 +6099,8 @@ class FarmerGUI(ctk.CTk):
     # TAB 9: Settings - Obsidian Dark
     # =========================================================================
     def _build_settings_tab(self):
-        wrap_val = 360 if self.is_compact_mode else 660
-
-        settings_tabs = ctk.CTkTabview(
-            self.tab_settings,
-            fg_color="#0B0E14",
-            segmented_button_fg_color="#131822",
-            segmented_button_selected_color="#1D4ED8",
-            segmented_button_selected_hover_color="#2563EB",
-            segmented_button_unselected_color="#131822",
-            segmented_button_unselected_hover_color="#1F2937",
-            text_color="#F3F4F6",
-            corner_radius=8
-        )
-        settings_tabs.pack(fill=tk.BOTH, expand=True, padx=8, pady=6)
-
-        t_general = settings_tabs.add("⚡ Kecepatan & Shortcut")
-        t_params = settings_tabs.add("⚙️ Parameter Delay")
-        t_profile = settings_tabs.add("💾 Profil & Keamanan")
-
-        _, gen_container = self._make_scroll_page(t_general)
-        _, param_container = self._make_scroll_page(t_params)
-        _, prof_container = self._make_scroll_page(t_profile)
-
-        # -------------------------------------------------------------
-        # SUB-TAB 1: KECEPATAN, LOW-SPEC & GLOBAL SHORTCUTS
-        # -------------------------------------------------------------
-        _, speed_inner, _ = self._make_obsidian_card(
-            gen_container, "⚡ KECEPATAN MOUSE & PEMINDAHAN ITEM", title_color="#60A5FA", bottom_pad=8
-        )
-
-        desc_sp_c = "Geser kiri untuk pelan (stabil), atau kanan hingga 10x lebih cepat:"
-        desc_sp_n = "Geser ke kiri untuk pergerakan pelan (stabil), atau ke kanan untuk kecepatan maksimal (hingga 10x lebih cepat):"
-        lbl_sp_desc = ctk.CTkLabel(
-            speed_inner,
-            text=desc_sp_c if self.is_compact_mode else desc_sp_n,
-            text_color="#9CA3AF",
-            font=("Segoe UI", 10),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        lbl_sp_desc.pack(fill=tk.X, pady=(0, 6))
-        self._responsive_labels.append((lbl_sp_desc, desc_sp_c, desc_sp_n))
-
-        slider_frame = ctk.CTkFrame(speed_inner, fg_color="#131822")
-        slider_frame.pack(fill=tk.X, pady=2)
-
-        ctk.CTkLabel(slider_frame, text="🐢 Pelan", font=("Segoe UI", 10, "bold"), text_color="#9CA3AF").pack(side=tk.LEFT, padx=(0, 8))
-
-        cur_sp = int(self.config.get("delays", "speed_level", 5))
-
-        self.speed_scale = ctk.CTkSlider(
-            slider_frame,
-            from_=1,
-            to=10,
-            number_of_steps=9,
-            fg_color="#1F2937",
-            progress_color="#3B82F6",
-            button_color="#60A5FA",
-            button_hover_color="#93C5FD",
-            height=18,
-            command=self._on_speed_slider_change
-        )
-        self.speed_scale.set(cur_sp)
-        self.speed_scale.pack(side=tk.LEFT, fill=tk.X, expand=True)
-
-        ctk.CTkLabel(slider_frame, text="⚡ 10x", font=("Segoe UI", 10, "bold"), text_color="#10B981").pack(side=tk.LEFT, padx=(8, 0))
-
-        self.speed_status_lbl = ctk.CTkLabel(
-            speed_inner,
-            text="",
-            text_color="#10B981",
-            font=("Segoe UI", 10, "bold"),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        self.speed_status_lbl.pack(fill=tk.X, pady=(6, 0))
-        self._update_speed_label(cur_sp)
-
-        # Low-Spec Mode Switch (Issue #14)
-        _, low_inner, _ = self._make_obsidian_card(
-            gen_container, "🐢 MODE HEMAT DAYA (LOW-SPEC PC)", title_color="#F59E0B", bottom_pad=8
-        )
-
-        self.var_low_spec_mode = tk.BooleanVar(value=bool(self.config.get("auto_nav", "low_spec_mode", False)))
-        low_row = ctk.CTkFrame(low_inner, fg_color="#131822")
-        low_row.pack(fill=tk.X, pady=2)
-        self.sw_low_spec = self._make_obsidian_switch(
-            low_row, variable=self.var_low_spec_mode, text="", command=self._on_toggle_low_spec_mode
-        )
-        self.sw_low_spec.configure(width=44)
-        self.sw_low_spec.pack(side=tk.LEFT, padx=(0, 8), anchor=tk.N)
-
-        lbl_low_c = (
-            "Aktifkan Mode PC Low-Spec (Core i3, RAM 4GB)\n"
-            "Perpanjang jeda rotasi kamera agar tidak drop FPS saat cari Ashuri."
-        )
-        lbl_low_n = (
-            "Aktifkan Mode PC Low-Spec (Core i3, RAM 4GB)\n"
-            "• Memperpanjang jeda rotasi kamera dan render frame agar tidak blur / drop FPS.\n"
-            "• Mengatasi masalah kamera berputar-putar tanpa henti saat mencari NPC Ashuri."
-        )
-        lbl_low = ctk.CTkLabel(
-            low_row,
-            text=lbl_low_c if self.is_compact_mode else lbl_low_n,
-            text_color="#D1D5DB",
-            font=("Segoe UI", 10),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=310 if self.is_compact_mode else 620
-        )
-        lbl_low.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self._responsive_labels.append((lbl_low, lbl_low_c, lbl_low_n))
-
-        # Hotkeys Configuration Box
-        _, hk_inner, _ = self._make_obsidian_card(
-            gen_container, "⌨️ PENGATURAN SHORTCUT / GLOBAL HOTKEYS", title_color="#60A5FA", bottom_pad=8
-        )
-
-        ctk.CTkLabel(
-            hk_inner,
-            text="Ganti tombol shortcut jika bentrok atau memakai Remote Desktop:",
-            text_color="#9CA3AF",
-            font=("Segoe UI", 10),
-            anchor=tk.W
-        ).pack(fill=tk.X, pady=(0, 4))
-
-        hk_grid = ctk.CTkFrame(hk_inner, fg_color="#131822")
-        hk_grid.pack(fill=tk.X)
-        hk_grid.columnconfigure(0, weight=1)
-
-        hk_fields = [
-            ("Mulai Makro (Start):", "start", "f11"),
-            ("Jeda / Lanjutkan (Pause):", "pause", "f6"),
-            ("Hentikan Makro (Stop):", "stop", "f12"),
-            ("Auto Tarik & Jual Loop:", "auto_loop", "f7"),
-            ("Storage ➔ Tas:", "storage_to_inv", "f9"),
-            ("Tas ➔ NPC Merchant:", "inv_to_merchant", "f10"),
-            ("Tas ➔ Gudang (Simpan):", "inv_to_storage", "f8"),
-        ]
-
-        self.hk_entries = {}
-        for idx, (label_text, hk_key, def_val) in enumerate(hk_fields):
-            ctk.CTkLabel(
-                hk_grid, text=label_text, text_color="#D1D5DB", font=("Segoe UI", 10), anchor=tk.W
-            ).grid(row=idx, column=0, sticky=tk.W, pady=2, padx=(0, 10))
-            cur_val = self.config.get("hotkeys", hk_key, def_val)
-            e = self._make_obsidian_entry(hk_grid, width=108, font_color="#79C0FF")
-            e.configure(height=24)
-            e.insert(0, str(cur_val))
-            e.grid(row=idx, column=1, sticky=tk.E, pady=2)
-            self.hk_entries[hk_key] = e
-
-        self._make_obsidian_btn(
-            gen_container, "💾 Simpan Pengaturan", command=self.save_settings, variant="success", height=34, width=210
-        ).pack(anchor=tk.W, pady=(2, 6))
-
-        # -------------------------------------------------------------
-        # SUB-TAB 2: PARAMETER DELAY & THRESHOLD
-        # -------------------------------------------------------------
-        _, adv_inner, _ = self._make_obsidian_card(
-            param_container, "⚙️ PARAMETER DELAY, THRESHOLD & NAVIGASI", title_color="#9CA3AF", bottom_pad=8
-        )
-
-        grid = ctk.CTkFrame(adv_inner, fg_color="#131822")
-        grid.pack(fill=tk.X, pady=2)
-        grid.columnconfigure(0, weight=1)
-
-        self.entries = {}
-        fields = [
-            ("Jeda Hover Tooltip NPC (detik):", "delays", "hover_delay_sec"),
-            ("Timeout Pop-up Konfirmasi Jual (detik):", "delays", "popup_wait_timeout_sec"),
-            ("Timeout Tunggu Item Terjual (detik):", "delays", "sell_wait_timeout_sec"),
-            ("Jeda Pasca Jual NPC (detik):", "delays", "sell_post_delay_sec"),
-            ("Sensitivitas Deteksi Kosong (StdDev):", "rules", "empty_slot_threshold"),
-            ("Threshold Blacklist Jual (0.5 - 1.0):", "rules", "sell_whitelist_match_threshold"),
-            ("Threshold Blacklist Simpan Gudang (0.5 - 1.0):", "rules", "storage_blacklist_match_threshold"),
-            ("Threshold Blacklist Tarik Gudang (0.5 - 1.0):", "rules", "storage_withdraw_blacklist_match_threshold"),
-            ("Threshold Popup Storage (0.5 - 1.0):", "storage_popup", "match_threshold"),
-            ("Interval Cek Auto Hunt (detik):", "delays", "hunt_loop_interval_sec"),
-            ("Waktu Jalan ke Merchant (detik 'W'):", "auto_nav", "walk_to_merchant_sec"),
-            ("Waktu Jalan ke Gudang (detik 'S'):", "auto_nav", "walk_to_storage_sec"),
-            ("Klik Offset NPC Y (bawah tag kuning):", "auto_nav", "npc_click_y_offset"),
-            ("Klik Popup Storage X (Teks Kiri Atas):", "storage_popup", "click_x"),
-            ("Klik Popup Storage Y (Teks Kiri Atas):", "storage_popup", "click_y"),
-        ]
-
-        for i, (label_text, sec, key) in enumerate(fields):
-            ctk.CTkLabel(
-                grid, text=label_text, text_color="#D1D5DB", font=("Segoe UI", 10), anchor=tk.W
-            ).grid(row=i, column=0, sticky=tk.W, pady=2, padx=(0, 10))
-            val = self.config.get(sec, key)
-            if val is None and key in ("storage_blacklist_match_threshold", "storage_withdraw_blacklist_match_threshold"):
-                val = self.config.get("rules", "sell_whitelist_match_threshold", 0.50)
-            if val is None and key == "match_threshold":
-                val = 0.70
-            if val is None and key == "sell_wait_timeout_sec":
-                val = 2.0
-            if val is None and key == "sell_post_delay_sec":
-                val = 0.35
-            e = self._make_obsidian_entry(grid, width=96, font_color="#79C0FF")
-            e.configure(height=24)
-            e.insert(0, str(val))
-            e.grid(row=i, column=1, sticky=tk.E, pady=2)
-            self.entries[(sec, key)] = e
-
-        self._make_obsidian_btn(
-            param_container, "💾 Simpan Parameter", command=self.save_settings, variant="success", height=34, width=210
-        ).pack(anchor=tk.W, pady=(2, 6))
-
-        # -------------------------------------------------------------
-        # SUB-TAB 3: PROFIL, KEAMANAN & INFO APLIKASI
-        # -------------------------------------------------------------
-        _, bak_inner, _ = self._make_obsidian_card(
-            prof_container, "💾 BACKUP & PULIHKAN PROFIL", title_color="#10B981", bottom_pad=8
-        )
-        ctk.CTkLabel(
-            bak_inner,
-            text="Ekspor atau impor seluruh pengaturan & ikon kalibrasi (config.json + folder assets) dalam 1 file .zip:",
-            text_color="#9CA3AF",
-            font=("Segoe UI", 10),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        ).pack(fill=tk.X, pady=(0, 8))
-
-        bak_row = ctk.CTkFrame(bak_inner, fg_color="#131822")
-        bak_row.pack(fill=tk.X)
-        self._make_obsidian_btn(
-            bak_row, "📦 Ekspor Profil (.zip)", command=self._export_profile_zip, variant="primary", height=30, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 8))
-        self._make_obsidian_btn(
-            bak_row, "📥 Impor Profil (.zip)", command=self._import_profile_zip, variant="warning", height=30, font_size=10
-        ).pack(side=tk.LEFT)
-
-        _, sec_inner, _ = self._make_obsidian_card(
-            prof_container, "🔐 KEAMANAN & GANTI PASSWORD AKSES", title_color="#F59E0B", bottom_pad=8
-        )
-
-        sec_grid = ctk.CTkFrame(sec_inner, fg_color="#131822")
-        sec_grid.pack(anchor=tk.W)
-
-        ctk.CTkLabel(sec_grid, text="Password Baru:", text_color="#D1D5DB", font=("Segoe UI", 10)).grid(row=0, column=0, sticky=tk.W, pady=4, padx=(0, 10))
-        self.entry_new_pwd = self._make_obsidian_entry(sec_grid, width=180, show="●", font_color="#FFFFFF", mono=False)
-        self.entry_new_pwd.grid(row=0, column=1, sticky=tk.W, pady=4)
-
-        ctk.CTkLabel(sec_grid, text="Konfirmasi Password:", text_color="#D1D5DB", font=("Segoe UI", 10)).grid(row=1, column=0, sticky=tk.W, pady=4, padx=(0, 10))
-        self.entry_confirm_pwd = self._make_obsidian_entry(sec_grid, width=180, show="●", font_color="#FFFFFF", mono=False)
-        self.entry_confirm_pwd.grid(row=1, column=1, sticky=tk.W, pady=4)
-
-        self._make_obsidian_btn(
-            sec_inner, "🔑 Ubah Password", command=self._change_password, variant="secondary", height=30, width=165
-        ).pack(anchor=tk.W, pady=(8, 0))
-
-        _, info_inner, _ = self._make_obsidian_card(
-            prof_container, f"ℹ️ INFORMASI APLIKASI ({APP_VERSION})", title_color="#60A5FA", bottom_pad=4
-        )
-
-        start_k = self.config.get("hotkeys", "start", "f11").upper()
-        pause_k = self.config.get("hotkeys", "pause", "f6").upper()
-        stop_k = self.config.get("hotkeys", "stop", "f12").upper()
-        s2i_k = self.config.get("hotkeys", "storage_to_inv", "f9").upper()
-        i2n_k = self.config.get("hotkeys", "inv_to_merchant", "f10").upper()
-        i2s_k = self.config.get("hotkeys", "inv_to_storage", "f8").upper()
-
-        info_text = (
-            f"TantraFarmer Macro Versi: {APP_VERSION}\n"
-            f"Daftar Global Shortcut Aktif:\n"
-            f"  • [{start_k}] : Jalankan Macro (Mode di Dashboard)\n"
-            f"  • [{pause_k}]  : Jeda / Lanjutkan Macro\n"
-            f"  • [{stop_k}] : Hentikan / Stop Macro\n"
-            f"  • [{s2i_k}]  : Tarik Storage -> Tas\n"
-            f"  • [{i2n_k}] : Jual Tas -> NPC Merchant\n"
-            f"  • [{i2s_k}]  : Simpan Tas -> Gudang"
-        )
-        self.lbl_info_shortcuts = ctk.CTkLabel(
-            info_inner,
-            text=info_text,
-            text_color="#D1D5DB",
-            font=("Consolas", 10),
-            anchor=tk.W,
-            justify=tk.LEFT,
-            wraplength=wrap_val
-        )
-        self.lbl_info_shortcuts.pack(fill=tk.X)
-
-        btn_info_row = ctk.CTkFrame(info_inner, fg_color="#131822")
-        btn_info_row.pack(fill=tk.X, pady=(8, 0))
-
-        self._make_obsidian_btn(
-            btn_info_row, "🛡️ Tes Popup", command=lambda: self.run_specific_task("dismiss_popup"),
-            variant="warning", height=30, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            btn_info_row, "🔄 Cek Update", command=lambda: self._check_update_in_background(silent=False, auto_apply=False),
-            variant="success", height=30, font_size=10
-        ).pack(side=tk.LEFT, padx=(0, 6))
-        self._make_obsidian_btn(
-            btn_info_row, "💬 Masukan", command=lambda: webbrowser.open("https://github.com/bivacandra/farmer/issues"),
-            variant="primary", height=30, font_size=10
-        ).pack(side=tk.LEFT)
+        from ui_tabs.settings_tab import build_settings_tab
+        build_settings_tab(self)
 
     def _on_speed_slider_change(self, val):
         try:
@@ -7616,6 +6168,7 @@ class FarmerGUI(ctk.CTk):
                     if val:
                         self.config.data["hotkeys"][hk_key] = val
                 self._setup_hotkeys()
+                self._update_hotkey_labels()
 
             self.config.save()
             self.show_toast("✓ Pengaturan kecepatan & shortcut berhasil disimpan!", level="success")
@@ -7700,6 +6253,97 @@ class FarmerGUI(ctk.CTk):
                 if verbose:
                     self.append_log(f"Warning: Failed to hook global keyboard hotkeys: {e}")
 
+    def _open_castle_hotkey_editor(self):
+        """Opens a compact modal dialog to customize direct action & Castle hotkeys in place."""
+        existing = getattr(self, "_castle_hk_win", None)
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            existing.focus_force()
+            return
+
+        win = ctk.CTkToplevel(self)
+        self._castle_hk_win = win
+        win.title("Atur Shortcut Key Aksi")
+        win.configure(fg_color="#0B0E14")
+        win.geometry("350x295")
+        win.resizable(False, False)
+        win.transient(self)
+        win.grab_set()
+
+        card = ctk.CTkFrame(
+            win, fg_color="#131822", corner_radius=10, border_width=1, border_color="#1F2937"
+        )
+        card.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+
+        ctk.CTkLabel(
+            card, text="🎹 ATUR SHORTCUT AKSI", font=("Segoe UI", 12, "bold"),
+            text_color="#60A5FA", anchor=tk.W
+        ).pack(fill=tk.X, padx=12, pady=(10, 2))
+        ctk.CTkLabel(
+            card,
+            text="Isi tombol keyboard (contoh: f7, f8, ctrl+1). Berlaku langsung & tersinkron ke Pengaturan.",
+            font=("Segoe UI", 9), text_color="#9CA3AF", anchor=tk.W, justify=tk.LEFT, wraplength=296
+        ).pack(fill=tk.X, padx=12, pady=(0, 8))
+
+        grid_f = ctk.CTkFrame(card, fg_color="transparent")
+        grid_f.pack(fill=tk.X, padx=12)
+        grid_f.grid_columnconfigure(0, weight=1)
+
+        fields = [
+            ("📥 Tas ➔ Gudang:", "inv_to_storage", "f8"),
+            ("📤 Tarik Gudang:", "storage_to_inv", "f9"),
+            ("💰 Jual ke NPC:", "inv_to_merchant", "f10"),
+            ("🔄 Full Auto Loop:", "auto_loop", "f7"),
+        ]
+        modal_entries = {}
+        for idx, (label_text, hk_key, def_val) in enumerate(fields):
+            ctk.CTkLabel(
+                grid_f, text=label_text, text_color="#E5E7EB", font=("Segoe UI", 10, "bold"), anchor=tk.W
+            ).grid(row=idx, column=0, sticky=tk.W, pady=4, padx=(0, 8))
+            e = self._make_obsidian_entry(grid_f, width=108, font_color="#79C0FF")
+            e.configure(height=26)
+            e.insert(0, str(self.config.get("hotkeys", hk_key, def_val)))
+            e.grid(row=idx, column=1, sticky=tk.E, pady=4)
+            modal_entries[hk_key] = e
+
+        def _save_modal():
+            if "hotkeys" not in self.config.data:
+                self.config.data["hotkeys"] = {}
+            new_vals = {}
+            for hk_key, entry in modal_entries.items():
+                val = entry.get().strip().lower()
+                if not val:
+                    messagebox.showwarning("Peringatan", f"Shortcut '{hk_key}' tidak boleh kosong!", parent=win)
+                    return
+                new_vals[hk_key] = val
+
+            if len(set(new_vals.values())) < len(new_vals):
+                messagebox.showwarning("Peringatan", "Shortcut key tidak boleh kembar antar aksi!", parent=win)
+                return
+
+            for hk_key, val in new_vals.items():
+                self.config.data["hotkeys"][hk_key] = val
+                if hasattr(self, "hk_entries") and hk_key in self.hk_entries:
+                    se = self.hk_entries[hk_key]
+                    if se.winfo_exists():
+                        se.delete(0, tk.END)
+                        se.insert(0, val)
+
+            self.config.save()
+            self._setup_hotkeys()
+            self._update_hotkey_labels()
+            win.destroy()
+            self.show_toast("✓ Shortcut aksi & global hotkey berhasil disimpan!", level="success")
+
+        btn_row = ctk.CTkFrame(card, fg_color="transparent")
+        btn_row.pack(fill=tk.X, padx=12, pady=(12, 10))
+        self._make_obsidian_btn(
+            btn_row, "Batal", command=win.destroy, variant="secondary", height=30, width=90, font_size=10
+        ).pack(side=tk.RIGHT, padx=(6, 0))
+        self._make_obsidian_btn(
+            btn_row, "💾 Simpan Shortcut", command=_save_modal, variant="success", height=30, font_size=10
+        ).pack(side=tk.RIGHT, fill=tk.X, expand=True)
+
     def _update_hotkey_labels(self):
         start_hk = self.config.get("hotkeys", "start", "f11").upper()
         pause_hk = self.config.get("hotkeys", "pause", "f6").upper()
@@ -7711,27 +6355,30 @@ class FarmerGUI(ctk.CTk):
 
         if hasattr(self, "status_badge") and not getattr(self, "is_character_dead", False) and not self.bot.is_running:
             self._set_header_status(f"IDLE ({start_hk} | {stop_hk})", dot_color="#10B981", text_color="#9CA3AF", pill_bg="#131822", border_color="#1F2937")
-        if hasattr(self, "btn_start"):
+        if hasattr(self, "btn_start") and self.btn_start.winfo_exists():
             self.btn_start.configure(text=f"▶ MULAI ({start_hk})")
         if hasattr(self, "btn_pause"):
             self._update_pause_button_ui()
-        if hasattr(self, "btn_stop"):
+        if hasattr(self, "btn_stop") and self.btn_stop.winfo_exists():
             self.btn_stop.configure(text=f"⏹ STOP ({stop_hk})")
-        if hasattr(self, "lbl_quick_loop_hk"):
-            self.lbl_quick_loop_hk.configure(text=f"[{loop_hk}]")
-        if hasattr(self, "lbl_quick_s2i_hk"):
-            self.lbl_quick_s2i_hk.configure(text=f"[{s2i_hk}]")
-        if hasattr(self, "lbl_quick_i2n_hk"):
-            self.lbl_quick_i2n_hk.configure(text=f"[{i2n_hk}]")
-        if hasattr(self, "lbl_quick_i2s_hk"):
-            self.lbl_quick_i2s_hk.configure(text=f"[{i2s_hk}]")
-        if hasattr(self, "lbl_info_shortcuts"):
+        for attr_name, hk_val in (
+            ("lbl_quick_loop_hk", loop_hk),
+            ("lbl_hub_i2s_hk", i2s_hk),
+            ("lbl_hub_s2i_hk", s2i_hk),
+            ("lbl_hub_i2n_hk", i2n_hk),
+            ("lbl_hub_loop_hk", loop_hk),
+        ):
+            lbl = getattr(self, attr_name, None)
+            if lbl is not None and lbl.winfo_exists():
+                lbl.configure(text=f"[{hk_val}]")
+        if hasattr(self, "lbl_info_shortcuts") and self.lbl_info_shortcuts.winfo_exists():
             info_text = (
                 f"TantraFarmer Macro Versi: {APP_VERSION}\n"
                 f"Daftar Global Shortcut Aktif:\n"
                 f"  • [{start_hk}] : Jalankan Macro (Mode di Dashboard)\n"
                 f"  • [{pause_hk}] : Jeda / Lanjutkan Macro\n"
                 f"  • [{stop_hk}] : Hentikan / Stop Macro\n"
+                f"  • [{loop_hk}]  : Full Auto Loop (Gudang <-> NPC)\n"
                 f"  • [{s2i_hk}]  : Tarik Storage -> Tas\n"
                 f"  • [{i2n_hk}] : Jual Tas -> NPC Merchant\n"
                 f"  • [{i2s_hk}]  : Simpan Tas -> Gudang"
@@ -8530,6 +7177,7 @@ class FarmerGUI(ctk.CTk):
     def _check_update_in_background(self, silent: bool = True, auto_apply: bool = False):
         def _bg():
             try:
+                from updater import check_for_updates
                 info = check_for_updates(APP_VERSION, timeout=12.0, raise_on_error=not silent)
                 if info:
                     self.after(0, lambda: self._on_update_found(info, silent=silent, auto_apply=auto_apply))
@@ -8682,6 +7330,7 @@ class FarmerGUI(ctk.CTk):
 
         def _download_thread():
             try:
+                from updater import download_update, apply_update_and_restart
                 def progress_cb(dl, total):
                     if is_cancelled:
                         return

@@ -5,6 +5,32 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.8.0] - 2026-12-04
+
+### 🟢 Added & ✨ Improved
+- **Tab Terpadu `📦 Blacklist & Aksi` + Sub-Tab Khusus `🚧 Popup` (Resolve #43, Resolve #44)**:
+  - Menggabungkan pengelolaan *Blacklist Simpan*, *Blacklist Tarik*, dan *Blacklist Jual* ke satu hub terpadu **`📦 Blacklist & Aksi`** lengkap dengan sub-tab khusus **`🚧 Popup`** (memisahkan Filter Popup dari Blacklist Simpan).
+  - Menambahkan kartu aksi cepat Castle 2x2 (**`Tas ➔ Gudang`**, **`Tarik Gudang`**, **`Jual ke NPC`**, **`Full Auto Loop`**) lengkap dengan badge shortcut key aktif (`[F8]`, `[F9]`, `[F10]`, `[F7]`) dan tombol **`🎹 Atur Key`** untuk kustomisasi key langsung dengan urutan field selaras UI.
+  - Menyederhanakan Mode Operasi di Dashboard (menghapus 3 mode redundant yang telah dipindah ke hub) dan menyisakan **`Auto Loop (Gudang ↔ NPC)`** di kartu shortcut Dashboard.
+- **Format Pemisah Ribuan Otomatis pada Input Harga Auto Vending (Resolve #46)**:
+  - Input harga per unit kini memformat pemisah ribuan 3 digit titik (contoh `100.000`) secara real-time sambil menjaga posisi kursor, dilengkapi pratinjau `Nominal: Rp ...` dan konversi bersih saat dikirim ke game.
+- **Tampilan Mode Compact & Konsistensi Ikon UI**:
+  - Memperbaiki layout 2x2 pada tombol window game di Dashboard (`🪟 Cek Game`, `📐 (0, 0)`, `📐 Reset`) dan kartu aksi Castle agar seluruh tombol & label tetap terlihat utuh saat **Mode Compact**.
+  - Menghapus emoji berkarakter selector (`\ufe0f`) pada elemen widget agar spasi tombol di Windows tampil rapi tanpa celah berlebih.
+
+### ⚡ Performance
+- **Instan Login & Code-Splitting UI (Resolve #42)**:
+  - Memecah builder tab ke modul terpisah di package [`ui_tabs/`](ui_tabs/) (`blacklist_hub_tab.py`, `vending_tab.py`, `combat_tools_tab.py`, `area_inspector_tabs.py`, `settings_tab.py`).
+  - Menerapkan *lazy loading* murni on-demand saat tab dibuka dan menunda impor modul berat (`_load_backend_modules`, `_get_area_selector_cls`) agar tampilan Dashboard muncul instan setelah login.
+
+### 🐛 Fixed
+- **Fix Auto Vending Hanya Membaca 5 Kolom Slot (Resolve #41)**:
+  - Memperbaiki pembulatan crop grid slot di `template_matcher.py` memakai `round()` sehingga 6 kolom slot (`0..5`) terbaca penuh dan presisi; mendukung kuota non-SETA `12 slot` (baris 1-2) dan SETA `24 slot` (baris 1-4) serta memarkir kursor ke luar area tas sebelum pemindaian (`force_refresh=True`).
+- **Fix Auto Vending Tidak Menutup Inventory yang Sudah Terbuka (Resolve #45)**:
+  - Menambahkan `_is_inventory_open_for_vending()` beserta fallback deteksi tombol `Vendor` (`0.70`), judul tab (`0.66`), dan window Vendor agar saat Inventory sudah terbuka macro tidak menekan `i` yang justru menutup tas.
+
+---
+
 ## [v1.7.0] - 2026-12-03
 
 ### 🟢 Added

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "v1.7.0"
+APP_VERSION = "v1.8.0"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "ui": {

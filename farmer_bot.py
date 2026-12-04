@@ -172,8 +172,8 @@ class FarmerBot:
         cell_w = (x2 - x1) / max(1, cols)
         cell_h = (y2 - y1) / max(1, rows)
 
-        cx = int(x1 + (col * cell_w) + (cell_w / 2))
-        cy = int(y1 + (row * cell_h) + (cell_h / 2))
+        cx = int(round(x1 + (col * cell_w) + (cell_w / 2)))
+        cy = int(round(y1 + (row * cell_h) + (cell_h / 2)))
         return cx, cy
 
     def get_inventory_slot_crop(self, client_img: Image.Image, col: int, row: int) -> Image.Image:
@@ -189,10 +189,10 @@ class FarmerBot:
         cell_w = (x2 - x1) / max(1, cols)
         cell_h = (y2 - y1) / max(1, rows)
 
-        sl = max(0, int(x1 + (col * cell_w)))
-        st = max(0, int(y1 + (row * cell_h)))
-        sr = min(client_img.width, int(sl + cell_w))
-        sb = min(client_img.height, int(st + cell_h))
+        sl = max(0, int(round(x1 + (col * cell_w))))
+        st = max(0, int(round(y1 + (row * cell_h))))
+        sr = min(client_img.width, int(round(x1 + ((col + 1) * cell_w))))
+        sb = min(client_img.height, int(round(y1 + ((row + 1) * cell_h))))
         return client_img.crop((sl, st, sr, sb))
 
     def get_storage_slot_coords(self, col: int, row: int) -> Tuple[int, int]:
@@ -1282,18 +1282,36 @@ class FarmerBot:
         inv_y1 = int(inv.get("y1", 289))
         return max(10, inv_x2 + 6), max(10, inv_y1 - 60)
 
+    def _is_inventory_open_for_vending(self, client_img: Optional[Image.Image], v_cfg: dict) -> bool:
+        """Double-checks Inventory visibility before pressing 'i' so an open Inventory is never toggled closed."""
+        if client_img is None:
+            return False
+        if self.matcher.detect_inventory_open(client_img):
+            return True
+        vx = int(v_cfg.get("vendor_btn_x", 0) or 0)
+        vy = int(v_cfg.get("vendor_btn_y", 0) or 0)
+        if vx > 0 and vy > 0:
+            rx1 = max(0, vx - 65)
+            ry1 = max(0, vy - 35)
+            rx2 = min(client_img.width, vx + 65)
+            ry2 = min(client_img.height, vy + 35)
+            if rx2 > rx1 and ry2 > ry1:
+                roi = client_img.crop((rx1, ry1, rx2, ry2))
+                if self.matcher.detect_vendor_button(roi, threshold=0.66) is not None:
+                    return True
+        return False
+
     def run_auto_vending(self) -> int:
         """
-        Opens Inventory -> clicks Vendor -> iterates configured inventory items at item-transfer speed:
-        - Skips unregistered / disabled / zero-price items.
-        - Single items: clicks item -> types Rupiah price -> Enter.
-        - Bulk items: clicks item -> types quantity -> Enter -> types Rupiah price -> Enter.
-        Stops automatically once max vendor quota is reached (24 slots SETA Off, 48 slots SETA On).
+        Detects open Inventory (presses 'i' ONLY if confirmed closed) -> opens Vendor if needed ->
+        scans Inventory in row-major priority order across all 6 columns:
+        - Non-SETA: max 12 slots across rows 1..2 (col 1..6 each).
+        - SETA On: max 24 slots across rows 1..4 (col 1..6 each).
         Returns number of items placed in Vendor.
         """
         v_cfg = self.config.get("auto_vending", {}) or {}
         seta_on = bool(v_cfg.get("seta_enabled", False))
-        max_slots = 48 if seta_on else 24
+        max_slots = 24 if seta_on else 12
         threshold = float(v_cfg.get("match_threshold", 0.65))
         inv_key = str(v_cfg.get("inventory_key", "i")).strip().lower() or "i"
         auto_open_inv = bool(v_cfg.get("auto_open_inventory", True))
@@ -1330,7 +1348,7 @@ class FarmerBot:
         self.input.reset_abort()
         self.log(
             f"🏪 Memulai AUTO VENDING ({len(active_by_stem)}/{len(all_icons)} item aktif | "
-            f"Kuota: {max_slots} slot [{'SETA ON' if seta_on else 'SETA OFF'}] | Speed: Lv.{sp})."
+            f"Kuota: {max_slots} slot [{'SETA ON (4 Baris x 6 Kolom)' if seta_on else 'SETA OFF (Baris 1-2 x 6 Kolom)'}] | Speed: Lv.{sp})."
         )
 
         self.wm.activate_window()
@@ -1338,13 +1356,21 @@ class FarmerBot:
 
         slots_filled = 0
         try:
-            client_img = self.screen.capture_client()
-            inv_open = bool(client_img is not None and self.matcher.detect_inventory_open(client_img))
+            client_img = self.screen.capture_client(force_refresh=True)
+            inv_open = self._is_inventory_open_for_vending(client_img, v_cfg)
             if not inv_open and auto_open_inv:
-                self.log(f"🎒 [Auto Vending] Window Inventory belum terbuka. Menekan '{inv_key.upper()}'...")
+                # Quick second check on fresh frame to avoid false-negative toggling an open Inventory closed
+                time.sleep(0.12)
+                client_img = self.screen.capture_client(force_refresh=True)
+                inv_open = self._is_inventory_open_for_vending(client_img, v_cfg)
+
+            if inv_open:
+                self.log(f"🎒 [Auto Vending] Inventory sudah terbuka -> skip menekan key '{inv_key.upper()}'.")
+            elif auto_open_inv:
+                self.log(f"🎒 [Auto Vending] Window Inventory tertutup. Menekan '{inv_key.upper()}'...")
                 self.input.press_key(inv_key)
                 time.sleep(0.35)
-                client_img = self.screen.capture_client()
+                client_img = self.screen.capture_client(force_refresh=True)
 
             vendor_open = bool(client_img is not None and self.matcher.detect_vendor_window_open(client_img))
             if not vendor_open:
@@ -1353,21 +1379,28 @@ class FarmerBot:
                 self.input.click(vx, vy, fast=True)
                 time.sleep(0.35)
 
-                check_open = self.screen.capture_client()
+                check_open = self.screen.capture_client(force_refresh=True)
                 if check_open is not None and not self.matcher.detect_vendor_window_open(check_open):
                     time.sleep(0.25)
 
             inv = self.config.get("inventory", {}) or {}
-            cols = int(inv.get("cols", 6))
-            rows = int(inv.get("rows", 4))
+            cols = max(6, int(inv.get("cols", 6) or 6))
+            rows = int(inv.get("rows", 4) or 4)
+            scan_rows = min(rows, 4) if seta_on else min(rows, 2)
 
-            # Single screenshot scan of all Inventory slots before dispatching actions
-            scan_img = self.screen.capture_client()
+            # Move cursor off Vendor button so no button tooltip obscures top-right column #6
+            inv_x1 = int(inv.get("x1", 545))
+            inv_y1 = int(inv.get("y1", 285))
+            self.input.move_to(max(5, inv_x1 - 40), max(5, inv_y1 - 20), smooth=False)
+            time.sleep(0.08)
+
+            # Single fresh screenshot scan across priority rows (cols 1..6)
+            scan_img = self.screen.capture_client(force_refresh=True)
             if scan_img is None:
                 self.log("⚠️ [Auto Vending] Gagal menangkap layar Inventory.")
                 return 0
 
-            for r in range(rows):
+            for r in range(scan_rows):
                 for c in range(cols):
                     if not self._wait_if_paused():
                         self.log("🏪 [Auto Vending] Dihentikan oleh user.")
@@ -1393,7 +1426,7 @@ class FarmerBot:
                             is_match = True
 
                     if not is_match or item_stem not in active_by_stem:
-                        self.log(f"⏭️ [Auto Vending] Slot #{slot_idx}: Tidak cocok item terdaftar ({score:.2f}) -> Skip.")
+                        self.log(f"⏭️ [Auto Vending] Slot #{slot_idx} [B:{r+1}, K:{c+1}]: Tidak cocok item terdaftar ({score:.2f}) -> Skip.")
                         continue
 
                     meta = active_by_stem[item_stem]
@@ -1405,22 +1438,25 @@ class FarmerBot:
                     self.input.click(slot_cx, slot_cy, fast=True)
 
                     if not self._wait_for_vending_prompt(prompt_timeout):
-                        return slots_filled
+                        self.log(f"⚠️ [Auto Vending] Slot #{slot_idx} [B:{r+1}, K:{c+1}] gagal membuka input harga -> Lanjut slot berikutnya.")
+                        continue
 
                     if item_type == "bulk":
                         self.input.clear_and_type_number(qty)
                         self.input.press_key("enter", hold_sec=enter_hold, post_sec=enter_post)
                         if not self._wait_for_vending_prompt(prompt_timeout):
-                            return slots_filled
+                            self.log(f"⚠️ [Auto Vending] Slot #{slot_idx} [B:{r+1}, K:{c+1}] timeout input harga Bulk -> Lanjut slot berikutnya.")
+                            continue
 
                     self.input.clear_and_type_number(price)
                     self.input.press_key("enter", hold_sec=enter_hold, post_sec=enter_post)
                     slots_filled += 1
 
                     kind_str = f"Bulk x{qty}" if item_type == "bulk" else "Single"
+                    price_str = f"{price:,}".replace(",", ".")
                     self.log(
-                        f"✅ [Auto Vending] Slot #{slot_idx}: '{item_stem}' ({kind_str}) "
-                        f"@ {price:,} Rp -> Vendor {slots_filled}/{max_slots}"
+                        f"✅ [Auto Vending] Slot #{slot_idx} [B:{r+1}, K:{c+1}]: '{item_stem}' ({kind_str}) "
+                        f"@ {price_str} Rp -> Vendor {slots_filled}/{max_slots}"
                     )
                     if post_delay > 0:
                         time.sleep(post_delay)
