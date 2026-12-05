@@ -139,10 +139,10 @@ def build_settings_tab(app):
         ("Mulai Makro (Start):", "start", "f11"),
         ("Jeda / Lanjutkan (Pause):", "pause", "f6"),
         ("Hentikan Makro (Stop):", "stop", "f12"),
-        ("Auto Tarik & Jual Loop:", "auto_loop", "f7"),
-        ("Storage ➔ Tas:", "storage_to_inv", "f9"),
-        ("Tas ➔ NPC Merchant:", "inv_to_merchant", "f10"),
-        ("Tas ➔ Gudang (Simpan):", "inv_to_storage", "f8"),
+        ("Simpan Gudang:", "inv_to_storage", "f8"),
+        ("Tarik Gudang:", "storage_to_inv", "f9"),
+        ("Jual ke NPC:", "inv_to_merchant", "f10"),
+        ("Full Auto Loop:", "auto_loop", "f7"),
     ]
 
     app.hk_entries = {}
@@ -273,9 +273,9 @@ def build_settings_tab(app):
         f"  • [{pause_k}]  : Jeda / Lanjutkan Macro\n"
         f"  • [{stop_k}] : Hentikan / Stop Macro\n"
         f"  • [{loop_k}]  : Full Auto Loop (Gudang <-> NPC)\n"
-        f"  • [{s2i_k}]  : Tarik Storage -> Tas\n"
-        f"  • [{i2n_k}] : Jual Tas -> NPC Merchant\n"
-        f"  • [{i2s_k}]  : Simpan Tas -> Gudang"
+        f"  • [{i2s_k}]  : Simpan Gudang (Tas -> Gudang)\n"
+        f"  • [{s2i_k}]  : Tarik Gudang (Gudang -> Tas)\n"
+        f"  • [{i2n_k}] : Jual ke NPC (Tas -> Merchant)"
     )
     app.lbl_info_shortcuts = ctk.CTkLabel(
         info_inner,

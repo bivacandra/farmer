@@ -252,6 +252,162 @@ class TemplateMatcher:
             return True
         return self.detect_vendor_window_open(client_img, threshold=threshold)
 
+    def _find_verified_template(
+        self,
+        search_img: Image.Image,
+        tpl_path: Path,
+        threshold: float = 0.72,
+        step: int = 2,
+        min_luma: int = 160,
+        min_iou: float = 0.45
+    ) -> Optional[Tuple[int, int, float]]:
+        """Finds template via CV2 or PIL + bright-pixel IoU verification (rejects flat dark background matches)."""
+        res = self._find_template_file(search_img, tpl_path, threshold=threshold, step=step)
+        if res is None:
+            return None
+        if not HAS_CV2:
+            needle = self._get_cached_pil(tpl_path)
+            if needle is None or not self._verify_pil_bright_iou(
+                search_img, needle, res[0], res[1], min_luma=min_luma, min_iou=min_iou
+            ):
+                return None
+        return res
+
+    def detect_trade_window_header(
+        self, client_img: Image.Image, threshold: float = 0.72
+    ) -> Optional[Tuple[int, int, float]]:
+        """Locates the 'Trade' title tab bar of the Tantra Trade window."""
+        if client_img is None:
+            return None
+        return self._find_verified_template(
+            client_img, self.templates_dir / "trade_window_title.png",
+            threshold=threshold, step=2, min_luma=150, min_iou=0.45
+        )
+
+    def detect_trade_button(self, client_img: Image.Image, threshold: float = 0.70) -> Optional[Tuple[int, int, float]]:
+        """
+        Locates OUR right-side 'TRADE' button inside an open Trade window (next to Cancel),
+        never clicking the opponent's left-side Trade button or the Inventory Trade button.
+        """
+        if client_img is None:
+            return None
+        trade_tpl = self.templates_dir / "btn_trade.png"
+        if not trade_tpl.exists():
+            return None
+
+        cw, ch = client_img.size
+        header = self.detect_trade_window_header(client_img, threshold=max(0.65, threshold - 0.05))
+        if header is not None:
+            hx, hy, _ = header
+            rx1 = max(0, hx + 35)
+            ry1 = max(0, hy + 100)
+            rx2 = min(cw, hx + 260)
+            ry2 = min(ch, hy + 200)
+            if rx2 > rx1 + 40 and ry2 > ry1 + 15:
+                roi = client_img.crop((rx1, ry1, rx2, ry2))
+                hit = self._find_verified_template(roi, trade_tpl, threshold=threshold, step=2, min_luma=165, min_iou=0.42)
+                if hit is not None:
+                    return (rx1 + hit[0], ry1 + hit[1], hit[2])
+
+        # Fallback: anchor off Trade window's Cancel button (excluding rightmost Inventory strip)
+        cancel_tpl = self.templates_dir / "btn_trade_cancel.png"
+        if cancel_tpl.exists():
+            left_area = client_img.crop((0, 0, max(100, int(cw * 0.80)), ch))
+            cancel_hit = self._find_verified_template(
+                left_area, cancel_tpl, threshold=max(0.68, threshold - 0.03), step=2, min_luma=165, min_iou=0.42
+            )
+            if cancel_hit is not None:
+                cx, cy, _ = cancel_hit
+                bx1 = max(0, cx - 125)
+                by1 = max(0, cy - 22)
+                bx2 = max(bx1 + 10, cx - 30)
+                by2 = min(ch, cy + 22)
+                if bx2 > bx1 + 40 and by2 > by1 + 12:
+                    roi = client_img.crop((bx1, by1, bx2, by2))
+                    hit = self._find_verified_template(roi, trade_tpl, threshold=threshold, step=2, min_luma=165, min_iou=0.42)
+                    if hit is not None:
+                        return (bx1 + hit[0], by1 + hit[1], hit[2])
+        return None
+
+    def detect_trade_window_open(self, client_img: Image.Image, threshold: float = 0.68) -> bool:
+        """Checks whether the Tantra Trade window is currently visible."""
+        if client_img is None:
+            return False
+        if self.detect_trade_window_header(client_img, threshold=threshold) is not None:
+            return True
+        return self.detect_trade_button(client_img, threshold=threshold) is not None
+
+    def detect_trade_dialog_ok(
+        self, client_img: Image.Image, msg_kind: str = "any", threshold: float = 0.72
+    ) -> Optional[Tuple[str, int, int, float]]:
+        """
+        Detects either incoming Trade Request ('requested a trade') or final 'Confirm the trade?'
+        Message popup and locates its OK button, while strictly ignoring death respawn popups.
+        Returns (kind, ok_x, ok_y, score) or None.
+        """
+        if client_img is None or self.detect_death_popup(client_img) is not None:
+            return None
+
+        cw, ch = client_img.size
+        rx1, ry1 = max(0, int(cw * 0.12)), max(0, int(ch * 0.12))
+        rx2, ry2 = min(cw, int(cw * 0.88)), min(ch, int(ch * 0.88))
+        if rx2 <= rx1 + 40 or ry2 <= ry1 + 40:
+            return None
+        region = client_img.crop((rx1, ry1, rx2, ry2))
+
+        prompts = []
+        if msg_kind in ("any", "confirm"):
+            prompts.append(("confirm", self.templates_dir / "trade_confirm_msg.png"))
+        if msg_kind in ("any", "request"):
+            prompts.append(("request", self.templates_dir / "trade_request_msg.png"))
+
+        matched_prompt = None
+        for kind, tpl_path in prompts:
+            if not tpl_path.exists():
+                continue
+            hit = self._find_verified_template(
+                region, tpl_path, threshold=max(0.68, threshold - 0.04), step=2, min_luma=165, min_iou=0.45
+            )
+            if hit is not None:
+                matched_prompt = (kind, rx1 + hit[0], ry1 + hit[1], hit[2])
+                break
+
+        ok_candidates = [self.templates_dir / "trade_popup_ok.png", self.templates_dir / "btn_ok.png"]
+        if matched_prompt is not None:
+            kind, mx, my, p_score = matched_prompt
+            bx1 = max(0, mx - 90)
+            by1 = max(0, my + 20)
+            bx2 = min(cw, mx + 220)
+            by2 = min(ch, my + 125)
+            btn_roi = client_img.crop((bx1, by1, bx2, by2))
+            for ok_path in ok_candidates:
+                if not ok_path.exists():
+                    continue
+                ok_hit = self._find_verified_template(
+                    btn_roi, ok_path, threshold=threshold, step=2, min_luma=160, min_iou=0.40
+                )
+                if ok_hit is not None:
+                    return (kind, bx1 + ok_hit[0], by1 + ok_hit[1], ok_hit[2])
+            return (kind, mx + 45, my + 63, p_score)
+
+        # Fallback only if request/confirm text templates are missing and user cropped custom trade_popup_ok
+        if msg_kind in ("any", "request") and not (self.templates_dir / "trade_request_msg.png").exists():
+            custom_ok = self.templates_dir / "trade_popup_ok.png"
+            if custom_ok.exists():
+                ok_hit = self._find_verified_template(region, custom_ok, threshold=threshold, step=2, min_luma=160, min_iou=0.40)
+                if ok_hit is not None:
+                    return ("request", rx1 + ok_hit[0], ry1 + ok_hit[1], ok_hit[2])
+        return None
+
+    def detect_trade_request_popup(
+        self, client_img: Image.Image, threshold: float = 0.72
+    ) -> Optional[Tuple[int, int, float]]:
+        """Backwards-compatible helper returning (ok_x, ok_y, score) for incoming trade request popup."""
+        hit = self.detect_trade_dialog_ok(client_img, msg_kind="request", threshold=threshold)
+        if hit is not None:
+            return (hit[1], hit[2], hit[3])
+        return None
+
     def detect_sell_popup(self, client_img: Image.Image) -> bool:
         """
         FR-6: Detects if the sell confirmation dialog ('Message' / 'Will you sell') is visible.

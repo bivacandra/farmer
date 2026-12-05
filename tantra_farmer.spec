@@ -73,6 +73,7 @@ hidden_imports = [
     'ui_tabs.combat_tools_tab',
     'ui_tabs.area_inspector_tabs',
     'ui_tabs.settings_tab',
+    'ui_tabs.trade_tab',
 ]
 
 a = Analysis(

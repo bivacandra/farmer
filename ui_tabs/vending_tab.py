@@ -20,14 +20,14 @@ def build_vending_tab(app):
     wrap_val = 380 if app.is_compact_mode else 720
     desc_compact = (
         "Alur Auto Vending (6 Kolom):\n"
-        "• Non-SETA: 12 slot (Baris 1-2 x Kolom 1-6).\n"
-        "• SETA On: 24 slot (Baris 1-4 x Kolom 1-6). Skip 'i' jika Inventory sudah terbuka."
+        "• Buka Inventory manual terlebih dahulu -> makro langsung klik tombol Vendor.\n"
+        "• Non-SETA: 12 slot (Baris 1-2 x Kolom 1-6) | SETA On: 24 slot (Baris 1-4 x Kolom 1-6)."
     )
     desc_normal = (
         "Cara Kerja Auto Vending (Toko Personal / Vendor):\n"
         "• Tahap Persiapan: Potong ikon item dari Tas lalu tentukan apakah item Single atau Bulk (Quantity + Harga Rupiah).\n"
-        "• Eksekusi Otomatis: Deteksi Inventory (buka 'i' hanya jika tertutup) -> buka Vendor -> klik item prioritas Baris 1-2 (kolom 1-6), "
-        "dan Baris 3-4 bila SETA aktif.\n"
+        "• Eksekusi Otomatis: Pastikan Inventory sudah terbuka -> makro langsung klik Vendor -> isi item prioritas Baris 1-2 (kolom 1-6), "
+        "dan Baris 3-4 bila SETA aktif (tidak menekan 'i' otomatis).\n"
         "• Item tidak terdaftar / nonaktif dilewati. Kuota: 12 slot (SETA Off / Baris 1-2) / 24 slot (SETA On / Baris 1-4)."
     )
 

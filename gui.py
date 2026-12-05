@@ -1538,6 +1538,7 @@ class FarmerGUI(ctk.CTk):
         self.tab_inspector = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_blacklist_hub = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_vending = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
+        self.tab_trade = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_skill = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_tools = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
         self.tab_pot = ctk.CTkFrame(self.content_area, fg_color="#0B0E14", corner_radius=0)
@@ -1549,6 +1550,7 @@ class FarmerGUI(ctk.CTk):
             "inspector": (self.tab_inspector, "🔍", "Deteksi Slot"),
             "blacklist_hub": (self.tab_blacklist_hub, "📦", "Blacklist & Aksi"),
             "vending": (self.tab_vending, "🏪", "Auto Vending"),
+            "trade": (self.tab_trade, "🤝", "Auto Trade"),
             "skill": (self.tab_skill, "⚡", "Auto Skill"),
             "tools": (self.tab_tools, "🔧", "Repair & Arrow"),
             "pot": (self.tab_pot, "🧪", "Auto Pot"),
@@ -1572,6 +1574,7 @@ class FarmerGUI(ctk.CTk):
             "inspector": self._build_inspector_tab,
             "blacklist_hub": self._build_blacklist_hub_tab,
             "vending": self._build_vending_tab,
+            "trade": self._build_trade_tab,
         }
         self._built_tabs = set()
         self._shortcut_hover_resetters = []
@@ -2069,7 +2072,8 @@ class FarmerGUI(ctk.CTk):
             ("Auto Pot Standalone", "Pantau bar HP & TP dan minum pot otomatis", "auto_pot_standalone"),
             ("EXP Guard Monitor", "Pantau bar EXP bawaan game & stop/tutup saat batas tercapai", "exp_guard_only"),
             ("Repair & Arrow Standalone", "Pantau repair senjata & expand arrow berkala (khusus Archer)", "repair_arrow_standalone"),
-            ("Auto Vending", "Pasang item tas & harga toko personal Vendor otomatis", "auto_vending")
+            ("Auto Vending", "Pasang item tas & harga toko personal Vendor otomatis", "auto_vending"),
+            ("Auto Trade (Event GM)", "Standby buff anti-duduk + terima OK & klik TRADE otomatis", "auto_trade")
         ]
 
         self._mode_radiobuttons = []
@@ -2882,6 +2886,8 @@ class FarmerGUI(ctk.CTk):
             return self.config.vending_items_dir, "Auto Vending"
         elif target == "arrow_packs":
             return self.config.arrow_packs_dir, "Auto Expand Arrow"
+        elif target == "trade_items":
+            return self.config.trade_items_dir, "Auto Trade"
         else:
             return self.config.merchant_blacklist_dir, "Blacklist Jual NPC"
 
@@ -2908,6 +2914,13 @@ class FarmerGUI(ctk.CTk):
                 items_meta.setdefault(added_filename, {"enabled": True, "pack_size": pack_size})
                 self.config.save()
             self._refresh_arrow_packs_view()
+        elif target == "trade_items":
+            if added_filename:
+                t_cfg = self.config.data.setdefault("auto_trade", {})
+                items_meta = t_cfg.setdefault("items", {})
+                items_meta.setdefault(added_filename, {"enabled": True})
+                self.config.save()
+            self._refresh_trade_items_view()
         else:
             self.refresh_whitelist_view()
 
@@ -3185,6 +3198,138 @@ class FarmerGUI(ctk.CTk):
     def _refresh_vending_items_view(self):
         from ui_tabs.vending_tab import refresh_vending_items_view
         refresh_vending_items_view(self)
+
+    # =========================================================================
+    # TAB 6D: Auto Receive Trade Event GM (#49) - Obsidian Dark
+    # =========================================================================
+    def _build_trade_tab(self):
+        from ui_tabs.trade_tab import build_trade_tab
+        build_trade_tab(self)
+
+    def _capture_trade_template(self, tpl_filename: str, prompt_title: str):
+        self.wm.activate_window()
+        time.sleep(0.3)
+        client_img = self.screen.capture_client()
+        if client_img is None:
+            messagebox.showerror("Error", "Gagal menangkap layar jendela game.")
+            return
+
+        def on_saved(rect):
+            x1, y1, x2, y2 = rect
+            if (x2 - x1) < 8 or (y2 - y1) < 8:
+                messagebox.showwarning("Peringatan", "Area crop terlalu kecil.")
+                return
+            dest_path = self.config.templates_dir / tpl_filename
+            client_img.crop((x1, y1, x2, y2)).save(dest_path)
+            if hasattr(self, "matcher") and hasattr(self.matcher, "_cv2_cache"):
+                self.matcher._cv2_cache.pop(str(dest_path), None)
+            if hasattr(self, "matcher") and hasattr(self.matcher, "_pil_cache"):
+                self.matcher._pil_cache.pop(str(dest_path), None)
+            self._update_trade_cal_labels()
+            self.append_log(f"🤝 [Auto Trade] Template '{tpl_filename}' disimpan ({x2-x1}x{y2-y1}).")
+            self.show_toast(f"✓ Template '{tpl_filename}' disimpan!", level="success")
+
+        _get_area_selector_cls()(self, prompt_title, 1, 1, client_img, on_saved)
+
+    def _calibrate_trade_coord(self, x_key: str, y_key: str, label_desc: str):
+        self.wm.activate_window()
+        time.sleep(0.3)
+        client_img = self.screen.capture_client()
+
+        def on_saved(rect):
+            x1, y1, x2, y2 = rect
+            cx = (x1 + x2) // 2
+            cy = (y1 + y2) // 2
+            t_cfg = self.config.data.setdefault("auto_trade", {})
+            t_cfg[x_key] = cx
+            t_cfg[y_key] = cy
+            self.config.save()
+            self._update_trade_cal_labels()
+            self.append_log(f"🎯 [Auto Trade] Koordinat {label_desc} disimpan: ({cx}, {cy}).")
+            self.show_toast(f"✓ Koordinat {label_desc} disimpan!", level="success")
+
+        _get_area_selector_cls()(self, label_desc, 1, 1, client_img, on_saved)
+
+    def _update_trade_cal_labels(self):
+        t_cfg = self.config.get("auto_trade", {}) or {}
+        if hasattr(self, "lbl_trade_ok_status"):
+            ok_tpl = (self.config.templates_dir / "trade_popup_ok.png").exists()
+            ox, oy = int(t_cfg.get("ok_btn_x", 0) or 0), int(t_cfg.get("ok_btn_y", 0) or 0)
+            self.lbl_trade_ok_status.configure(
+                text=f"Popup OK: {'Template Custom' if ok_tpl else 'Template Message Bawaan'}"
+                     f"{f' | ({ox}, {oy})' if (ox > 0 and oy > 0) else ''}"
+            )
+        if hasattr(self, "lbl_trade_btn_status"):
+            tr_tpl = (self.config.templates_dir / "btn_trade.png").exists()
+            tx, ty = int(t_cfg.get("trade_btn_x", 0) or 0), int(t_cfg.get("trade_btn_y", 0) or 0)
+            self.lbl_trade_btn_status.configure(
+                text=f"Tombol TRADE: {'Template Siap' if tr_tpl else 'Belum Tangkap Template'}"
+                     f"{f' | ({tx}, {ty})' if (tx > 0 and ty > 0) else ''}",
+                text_color="#34D399" if (tr_tpl or (tx > 0 and ty > 0)) else "#F87171"
+            )
+
+    def _save_trade_settings(self, silent: bool = False):
+        try:
+            t_cfg = self.config.data.setdefault("auto_trade", {})
+            if hasattr(self, "var_trade_mode"):
+                t_cfg["mode"] = "exchange_item" if self.var_trade_mode.get() == "Tukar Item Event" else "receive_only"
+            if hasattr(self, "var_trade_antisit"):
+                t_cfg["anti_sit_enabled"] = bool(self.var_trade_antisit.get())
+            if hasattr(self, "entry_trade_buff_key"):
+                t_cfg["buff_key"] = self.entry_trade_buff_key.get().strip().lower() or "1"
+            if hasattr(self, "entry_trade_buff_iv"):
+                t_cfg["buff_interval_sec"] = max(3.0, float(self.entry_trade_buff_iv.get().strip() or 20.0))
+            if hasattr(self, "var_trade_continuous"):
+                t_cfg["continuous_loop"] = bool(self.var_trade_continuous.get())
+            if hasattr(self, "entry_trade_max_items"):
+                t_cfg["items_per_trade"] = max(1, int(self.entry_trade_max_items.get().strip() or 1))
+            if hasattr(self, "var_trade_qty_enter"):
+                t_cfg["auto_confirm_qty_enter"] = bool(self.var_trade_qty_enter.get())
+
+            self.config.save()
+            if not silent:
+                self.append_log(f"🤝 [Auto Trade] Pengaturan disimpan (Mode: {t_cfg.get('mode')}, Buff: {t_cfg.get('buff_key')}/{t_cfg.get('buff_interval_sec')}s).")
+                self.show_toast("✓ Pengaturan Auto Trade disimpan!", level="success")
+        except Exception as e:
+            if not silent:
+                self.show_toast(f"Gagal menyimpan Auto Trade: {e}", level="error")
+
+    def _toggle_trade_item(self, filename: str, var_en: tk.BooleanVar):
+        t_cfg = self.config.data.setdefault("auto_trade", {})
+        items_meta = t_cfg.setdefault("items", {})
+        meta = items_meta.setdefault(filename, {"enabled": True})
+        meta["enabled"] = bool(var_en.get())
+        self.config.save()
+        self._refresh_trade_items_view()
+
+    def _move_trade_item(self, filename: str, direction: str):
+        icons = self._get_ordered_blacklist_icons("auto_trade", self.config.trade_items_dir)
+        updated = self._reorder_list_item([p.name for p in icons], filename, direction)
+        if updated is None:
+            return
+        t_cfg = self.config.data.setdefault("auto_trade", {})
+        t_cfg["item_order"] = updated
+        self.config.save()
+        self._refresh_trade_items_view()
+
+    def _delete_trade_item(self, path: Path):
+        if messagebox.askyesno("Konfirmasi", f"Hapus item '{path.stem}' dari daftar Auto Trade?"):
+            try:
+                fname = path.name
+                path.unlink()
+                t_cfg = self.config.data.get("auto_trade", {})
+                if isinstance(t_cfg.get("items"), dict):
+                    t_cfg["items"].pop(fname, None)
+                if isinstance(t_cfg.get("item_order"), list):
+                    t_cfg["item_order"] = [x for x in t_cfg["item_order"] if x != fname]
+                self.config.save()
+                self._refresh_trade_items_view()
+            except Exception as e:
+                messagebox.showerror("Error", f"Gagal menghapus item: {e}")
+
+    def _refresh_trade_items_view(self):
+        from ui_tabs.trade_tab import refresh_trade_items_view
+        refresh_trade_items_view(self)
 
     # =========================================================================
     # TAB 6C: Repair Durability & Auto Expand Arrow (#38, #39) - Obsidian Dark
@@ -6246,7 +6391,7 @@ class FarmerGUI(ctk.CTk):
                 if verbose:
                     self.append_log(
                         f"Global Hotkeys aktif: {start_hk.upper()} (Start), {pause_hk.upper()} (Jeda), {stop_hk.upper()} (Stop), "
-                        f"{loop_hk.upper()} (Auto Loop), {s2i_hk.upper()} (Storage->Tas), {i2n_hk.upper()} (Tas->NPC), {i2s_hk.upper()} (Tas->Gudang)."
+                        f"{loop_hk.upper()} (Full Auto Loop), {s2i_hk.upper()} (Tarik Gudang), {i2n_hk.upper()} (Jual ke NPC), {i2s_hk.upper()} (Simpan Gudang)."
                     )
                 self._update_hotkey_labels()
             except Exception as e:
@@ -6290,7 +6435,7 @@ class FarmerGUI(ctk.CTk):
         grid_f.grid_columnconfigure(0, weight=1)
 
         fields = [
-            ("📥 Tas ➔ Gudang:", "inv_to_storage", "f8"),
+            ("📥 Simpan Gudang:", "inv_to_storage", "f8"),
             ("📤 Tarik Gudang:", "storage_to_inv", "f9"),
             ("💰 Jual ke NPC:", "inv_to_merchant", "f10"),
             ("🔄 Full Auto Loop:", "auto_loop", "f7"),
@@ -6379,9 +6524,9 @@ class FarmerGUI(ctk.CTk):
                 f"  • [{pause_hk}] : Jeda / Lanjutkan Macro\n"
                 f"  • [{stop_hk}] : Hentikan / Stop Macro\n"
                 f"  • [{loop_hk}]  : Full Auto Loop (Gudang <-> NPC)\n"
-                f"  • [{s2i_hk}]  : Tarik Storage -> Tas\n"
-                f"  • [{i2n_hk}] : Jual Tas -> NPC Merchant\n"
-                f"  • [{i2s_hk}]  : Simpan Tas -> Gudang"
+                f"  • [{i2s_hk}]  : Simpan Gudang (Tas -> Gudang)\n"
+                f"  • [{s2i_hk}]  : Tarik Gudang (Gudang -> Tas)\n"
+                f"  • [{i2n_hk}] : Jual ke NPC (Tas -> Merchant)"
             )
             self.lbl_info_shortcuts.configure(text=info_text)
 
@@ -6844,6 +6989,20 @@ class FarmerGUI(ctk.CTk):
             if not dur_en and not arr_en:
                 missing.append(("Auto Repair & Auto Expand Arrow masih nonaktif (keduanya akan dijalankan jika lanjut)", "tools"))
 
+        if mode == "auto_trade":
+            t_cfg = self.config.get("auto_trade", {}) or {}
+            tr_tpl = (self.config.templates_dir / "btn_trade.png").exists() or (self.config.templates_dir / "trade_window_title.png").exists()
+            if not tr_tpl and int(t_cfg.get("trade_btn_x", 0) or 0) <= 0:
+                missing.append(("Tombol TRADE belum ditangkap template / dikalibrasi (Tab Auto Trade)", "trade"))
+            if str(t_cfg.get("mode", "receive_only")).lower() == "exchange_item":
+                inv = self.config.get("inventory", {})
+                if inv.get("x2", 0) <= inv.get("x1", 0) or inv.get("y2", 0) <= inv.get("y1", 0):
+                    missing.append(("Area Inventory belum valid untuk Mode Tukar Item (Tab Kalibrasi Area)", "area"))
+                items_meta = t_cfg.get("items", {}) or {}
+                t_icons = list(self.config.trade_items_dir.glob("*.png")) + list(self.config.trade_items_dir.glob("*.jpg"))
+                if not any(bool(items_meta.get(p.name, {}).get("enabled", True)) for p in t_icons):
+                    missing.append(("Belum ada item aktif untuk ditukar di Tab Auto Trade", "trade"))
+
         if not missing:
             return True
 
@@ -6923,6 +7082,8 @@ class FarmerGUI(ctk.CTk):
         self.bot.reset_exp_guard()
         if hasattr(self, "entry_dur_threshold"):
             self._save_combat_tools_settings(silent=True)
+        if hasattr(self, "entry_trade_buff_key"):
+            self._save_trade_settings(silent=True)
         self.bot.reset_combat_tool_timers()
         self.current_running_task_name = mode
         self._set_header_status(f"RUNNING ({mode})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
@@ -6999,6 +7160,8 @@ class FarmerGUI(ctk.CTk):
                     self.bot.run_inventory_to_npc()
                 elif mode == "auto_vending":
                     self.bot.run_auto_vending()
+                elif mode == "auto_trade":
+                    self.bot.run_auto_trade()
                 elif mode == "auto_storage_merchant_loop":
                     self.bot.run_auto_storage_merchant_loop()
             finally:
@@ -7037,6 +7200,12 @@ class FarmerGUI(ctk.CTk):
             if hasattr(self, 'worker_thread') and self.worker_thread and not self.worker_thread.is_alive():
                 self.bot.is_running = False
             else:
+                cur_task = getattr(self, "current_running_task_name", "")
+                if cur_task == task_name:
+                    self.append_log(f"🛑 [Emergency Stop] '{task_name}' dipicu ulang -> Menghentikan makro segera!")
+                    self.stop_macro()
+                    self.show_toast("🛑 Emergency Stop: Makro dihentikan!", level="warning")
+                    return
                 stop_k = self.config.get("hotkeys", "stop", "f12").upper()
                 self.append_log(f"Peringatan: Macro sedang berjalan. Tekan {stop_k} terlebih dahulu untuk menghentikan.")
                 return
@@ -7044,8 +7213,11 @@ class FarmerGUI(ctk.CTk):
         self._apply_skill_gui_to_config(save_to_disk=False)
         if task_name in ("check_repair_durability", "expand_arrow") and hasattr(self, "entry_dur_threshold"):
             self._save_combat_tools_settings(silent=True)
+        if task_name == "auto_trade" and hasattr(self, "entry_trade_buff_key"):
+            self._save_trade_settings(silent=True)
         self.bot.input.reset_abort()
         self.bot.reset_session_stats()
+        self.bot.is_running = True
         self.current_running_task_name = task_name
         self._set_header_status(f"RUNNING ({task_name})", dot_color="#10B981", text_color="#10B981", pill_bg="#0D2F26", border_color="#10B981")
         if hasattr(self, "lbl_dash_vitals_status"):
@@ -7058,6 +7230,8 @@ class FarmerGUI(ctk.CTk):
             try:
                 self.wm.activate_window()
                 time.sleep(0.3)
+                if not self.bot.is_running:
+                    return
 
                 if task_name == "storage_to_inv":
                     self.bot.run_storage_to_inventory()
@@ -7067,6 +7241,8 @@ class FarmerGUI(ctk.CTk):
                     self.bot.run_inventory_to_storage()
                 elif task_name == "auto_vending":
                     self.bot.run_auto_vending()
+                elif task_name == "auto_trade":
+                    self.bot.run_auto_trade()
                 elif task_name == "check_repair_durability":
                     res = self.bot.check_and_repair_durability(force=True)
                     def _upd_dur(r=res):

@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-APP_VERSION = "v1.8.0"
+APP_VERSION = "v1.9.0"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "ui": {
@@ -203,7 +203,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "auto_vending": {
         "seta_enabled": False,
         "match_threshold": 0.65,
-        "auto_open_inventory": True,
+        "auto_open_inventory": False,
         "inventory_key": "i",
         "vendor_btn_x": 0,
         "vendor_btn_y": 0,
@@ -231,6 +231,23 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "Arrow Pack x10.png": {"enabled": True, "pack_size": 10},
             "Arrow Pack x3.png": {"enabled": True, "pack_size": 3}
         }
+    },
+    "auto_trade": {
+        "mode": "receive_only",
+        "anti_sit_enabled": True,
+        "buff_key": "1",
+        "buff_interval_sec": 20.0,
+        "continuous_loop": True,
+        "match_threshold": 0.70,
+        "item_match_threshold": 0.65,
+        "items_per_trade": 1,
+        "auto_confirm_qty_enter": False,
+        "ok_btn_x": 0,
+        "ok_btn_y": 0,
+        "trade_btn_x": 0,
+        "trade_btn_y": 0,
+        "item_order": [],
+        "items": {}
     }
 }
 
@@ -359,5 +376,11 @@ class Config:
     @property
     def arrow_packs_dir(self) -> Path:
         p = self.assets_dir / "arrow_packs"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def trade_items_dir(self) -> Path:
+        p = self.assets_dir / "trade_items"
         p.mkdir(parents=True, exist_ok=True)
         return p

@@ -405,7 +405,7 @@ class FarmerBot:
     def run_inventory_to_storage(self) -> None:
         self.is_running = True
         self.input.reset_abort()
-        self.log("Memulai tugas: Inventory ke Storage...")
+        self.log("Memulai tugas: Simpan Gudang...")
 
         self.wm.activate_window()
         time.sleep(0.3)
@@ -489,12 +489,12 @@ class FarmerBot:
                     self.session_items_transferred += 1
                     time.sleep(self.config.get("delays", "post_action_delay_sec", 0.25))
 
-            self.log(f"Selesai! Berhasil memindahkan {transferred_count} item ke Storage.")
+            self.log(f"Selesai! Berhasil menyimpan {transferred_count} item ke Gudang.")
 
         except InterruptedError:
             self.log("Tugas dibatalkan oleh user.")
         except Exception as e:
-            self.log(f"Error pada Inventory ke Storage: {e}")
+            self.log(f"Error pada Simpan Gudang: {e}")
         finally:
             self.is_running = False
 
@@ -504,7 +504,7 @@ class FarmerBot:
     def run_storage_to_inventory(self, keep_running: bool = False) -> int:
         self.is_running = True
         self.input.reset_abort()
-        self.log("Memulai tugas: Storage ke Inventory (Wajib Drop di Slot Kosong)...")
+        self.log("Memulai tugas: Tarik Gudang (Wajib Drop di Slot Kosong)...")
 
         self.wm.activate_window()
         time.sleep(0.3)
@@ -582,7 +582,7 @@ class FarmerBot:
             self.log("Tugas dibatalkan oleh user.")
             return withdrawn_count
         except Exception as e:
-            self.log(f"Error pada Storage ke Inventory: {e}")
+            self.log(f"Error pada Tarik Gudang: {e}")
             return withdrawn_count
         finally:
             if not keep_running:
@@ -659,9 +659,15 @@ class FarmerBot:
                     # 3. Item bukan Blacklist: Jual ke Merchant
                     self.log(f"Menjual Slot #{slot_idx} ke Toko Merchant...")
                     self.input.drag_and_drop(slot_cx, slot_cy, drop_x, drop_y)
+                    if not self.is_running or not self._wait_if_paused():
+                        self.log("Proses dihentikan sebelum konfirmasi Enter.")
+                        return sold_count
 
                     # Tekan Enter untuk konfirmasi penjualan
                     time.sleep(0.2)
+                    if not self.is_running or not self._wait_if_paused():
+                        self.log("Proses dihentikan sebelum menekan Enter.")
+                        return sold_count
                     self.log(f"Menekan Enter untuk konfirmasi penjualan Slot #{slot_idx}...")
                     self.input.press_key("enter")
 
@@ -1266,21 +1272,23 @@ class FarmerBot:
             time.sleep(0.03)
         return True
 
-    def _resolve_vendor_button_coords(self, client_img: Image.Image, v_cfg: dict) -> Tuple[int, int]:
-        """Resolves clickable center coordinates of the 'Vendor' button inside Inventory."""
+    def _resolve_vendor_button_coords(self, client_img: Image.Image, v_cfg: dict) -> Optional[Tuple[int, int]]:
+        """Resolves clickable center coordinates of the 'Vendor' button inside open Inventory."""
         vx = int(v_cfg.get("vendor_btn_x", 0) or 0)
         vy = int(v_cfg.get("vendor_btn_y", 0) or 0)
         if vx > 0 and vy > 0:
             return vx, vy
 
-        matched = self.matcher.detect_vendor_button(client_img) if client_img is not None else None
+        matched = self.matcher.detect_vendor_button(client_img, threshold=0.68) if client_img is not None else None
         if matched is not None:
             return int(matched[0]), int(matched[1])
 
-        inv = self.config.get("inventory", {}) or {}
-        inv_x2 = int(inv.get("x2", 240))
-        inv_y1 = int(inv.get("y1", 289))
-        return max(10, inv_x2 + 6), max(10, inv_y1 - 60)
+        if client_img is not None and self.matcher.detect_inventory_open(client_img):
+            inv = self.config.get("inventory", {}) or {}
+            inv_x2 = int(inv.get("x2", 240))
+            inv_y1 = int(inv.get("y1", 289))
+            return max(10, inv_x2 + 6), max(10, inv_y1 - 60)
+        return None
 
     def _is_inventory_open_for_vending(self, client_img: Optional[Image.Image], v_cfg: dict) -> bool:
         """Double-checks Inventory visibility before pressing 'i' so an open Inventory is never toggled closed."""
@@ -1303,8 +1311,8 @@ class FarmerBot:
 
     def run_auto_vending(self) -> int:
         """
-        Detects open Inventory (presses 'i' ONLY if confirmed closed) -> opens Vendor if needed ->
-        scans Inventory in row-major priority order across all 6 columns:
+        Starts directly from clicking 'Vendor' (never presses 'i' to open Inventory — #50),
+        then scans Inventory in row-major priority order across all 6 columns:
         - Non-SETA: max 12 slots across rows 1..2 (col 1..6 each).
         - SETA On: max 24 slots across rows 1..4 (col 1..6 each).
         Returns number of items placed in Vendor.
@@ -1313,8 +1321,6 @@ class FarmerBot:
         seta_on = bool(v_cfg.get("seta_enabled", False))
         max_slots = 24 if seta_on else 12
         threshold = float(v_cfg.get("match_threshold", 0.65))
-        inv_key = str(v_cfg.get("inventory_key", "i")).strip().lower() or "i"
-        auto_open_inv = bool(v_cfg.get("auto_open_inventory", True))
 
         sp = max(1, min(10, int(self.config.get("delays", "speed_level", 5) or 5)))
         post_delay = float(self.config.get("delays", "post_action_delay_sec", max(0.02, 0.25 - (sp - 1) * 0.025)))
@@ -1357,24 +1363,16 @@ class FarmerBot:
         slots_filled = 0
         try:
             client_img = self.screen.capture_client(force_refresh=True)
-            inv_open = self._is_inventory_open_for_vending(client_img, v_cfg)
-            if not inv_open and auto_open_inv:
-                # Quick second check on fresh frame to avoid false-negative toggling an open Inventory closed
-                time.sleep(0.12)
-                client_img = self.screen.capture_client(force_refresh=True)
-                inv_open = self._is_inventory_open_for_vending(client_img, v_cfg)
-
-            if inv_open:
-                self.log(f"🎒 [Auto Vending] Inventory sudah terbuka -> skip menekan key '{inv_key.upper()}'.")
-            elif auto_open_inv:
-                self.log(f"🎒 [Auto Vending] Window Inventory tertutup. Menekan '{inv_key.upper()}'...")
-                self.input.press_key(inv_key)
-                time.sleep(0.35)
-                client_img = self.screen.capture_client(force_refresh=True)
-
             vendor_open = bool(client_img is not None and self.matcher.detect_vendor_window_open(client_img))
             if not vendor_open:
-                vx, vy = self._resolve_vendor_button_coords(client_img, v_cfg)
+                btn_coords = self._resolve_vendor_button_coords(client_img, v_cfg)
+                if btn_coords is None:
+                    self.log(
+                        "⚠️ [Auto Vending] Tombol Vendor / Inventory belum terlihat. "
+                        "Silakan buka Inventory terlebih dahulu sebelum menjalankan Auto Vending."
+                    )
+                    return 0
+                vx, vy = btn_coords
                 self.log(f"🏪 [Auto Vending] Mengeklik tombol Vendor di ({vx}, {vy})...")
                 self.input.click(vx, vy, fast=True)
                 time.sleep(0.35)
@@ -1731,3 +1729,264 @@ class FarmerBot:
         """Checks Inventory empty slots and right-clicks matching arrow pack."""
         res = self.check_repair_and_arrow(force=force, check_durability=False, check_arrow=True)
         return int(res.get("expanded", 0) or 0)
+
+    # =========================================================================
+    # TASK 8: Auto Receive Trade Event GM (Standby Buff + OK + Item + TRADE — #49)
+    # =========================================================================
+    def _get_active_trade_items(self, t_cfg: Dict) -> Tuple[List, Dict[str, Dict], Set[str]]:
+        """Returns ordered trade item icons, active metadata by stem, and disabled filenames."""
+        trade_dir = self.config.trade_items_dir
+        raw_icons = (
+            self.matcher.list_image_files(trade_dir)
+            if hasattr(self.matcher, "list_image_files")
+            else list(trade_dir.glob("*.png")) + list(trade_dir.glob("*.jpg"))
+        )
+        raw_by_name = {p.name: p for p in raw_icons}
+        ordered = []
+        for fname in (t_cfg.get("item_order", []) or []):
+            if fname in raw_by_name and raw_by_name[fname] not in ordered:
+                ordered.append(raw_by_name[fname])
+        for p in raw_icons:
+            if p not in ordered:
+                ordered.append(p)
+
+        items_meta = t_cfg.get("items", {}) or {}
+        active_by_stem: Dict[str, Dict] = {}
+        excluded_names: Set[str] = set()
+        for p in ordered:
+            meta = items_meta.get(p.name, {})
+            if bool(meta.get("enabled", True)):
+                active_by_stem[p.stem] = meta
+            else:
+                excluded_names.add(p.name)
+        return ordered, active_by_stem, excluded_names
+
+    def _place_trade_exchange_items(
+        self, client_img: Image.Image, t_cfg: Dict, active_by_stem: Dict[str, Dict], excluded_names: Set[str]
+    ) -> int:
+        """Selects/moves configured exchange item(s) from Inventory into the open Trade window."""
+        inv = self.config.get("inventory", {}) or {}
+        cols = max(1, int(inv.get("cols", 6) or 6))
+        rows = max(1, int(inv.get("rows", 4) or 4))
+        item_thresh = float(t_cfg.get("item_match_threshold", 0.65) or 0.65)
+        max_items = max(1, int(t_cfg.get("items_per_trade", 1) or 1))
+        confirm_enter = bool(t_cfg.get("auto_confirm_qty_enter", False))
+
+        placed = 0
+        for r in range(rows):
+            for c in range(cols):
+                if not self.is_running or placed >= max_items:
+                    return placed
+                slot_crop = self.get_inventory_slot_crop(client_img, c, r)
+                if self.matcher.is_slot_empty(slot_crop):
+                    continue
+                is_match, item_stem, score = self.matcher.match_item_in_whitelist(
+                    slot_crop,
+                    whitelist_dir=self.config.trade_items_dir,
+                    threshold=item_thresh,
+                    excluded_names=excluded_names
+                )
+                if round(score, 2) >= round(item_thresh, 2) or score >= (item_thresh - 1e-4):
+                    if item_stem in active_by_stem:
+                        is_match = True
+                if not is_match or item_stem not in active_by_stem:
+                    continue
+
+                cx, cy = self.get_inventory_slot_coords(c, r)
+                slot_idx = (r * cols) + c + 1
+                self.log(f"🎒 [Auto Trade] Memilih item '{item_stem}' di Slot #{slot_idx} [B:{r+1}, K:{c+1}] ({score:.2f})...")
+                self.input.click(cx, cy, fast=True)
+                time.sleep(0.18)
+
+                if confirm_enter:
+                    self.input.press_key("enter")
+                    time.sleep(0.15)
+                placed += 1
+        return placed
+
+    def _resolve_trade_ok_coords(
+        self, client_img: Image.Image, t_cfg: Dict, thresh: float, msg_kind: str = "request"
+    ) -> Optional[Tuple[int, int]]:
+        """Finds Trade Message popup OK button ('requested a trade' or 'Confirm the trade?')."""
+        if client_img is None:
+            return None
+        if hasattr(self.matcher, "detect_trade_dialog_ok"):
+            hit = self.matcher.detect_trade_dialog_ok(client_img, msg_kind=msg_kind, threshold=thresh)
+            if hit is not None:
+                return int(hit[1]), int(hit[2])
+        elif msg_kind in ("any", "request"):
+            hit = self.matcher.detect_trade_request_popup(client_img, threshold=thresh)
+            if hit is not None:
+                return int(hit[0]), int(hit[1])
+
+        ox = int(t_cfg.get("ok_btn_x", 0) or 0)
+        oy = int(t_cfg.get("ok_btn_y", 0) or 0)
+        if ox > 0 and oy > 0 and self.matcher.detect_death_popup(client_img) is None:
+            msg_tpl = self.matcher.templates_dir / "popup_message_title.png"
+            if msg_tpl.exists() and self.matcher._find_template_file(client_img, msg_tpl, threshold=max(0.64, thresh - 0.05), step=2) is not None:
+                return ox, oy
+        return None
+
+    def _resolve_trade_button_coords(
+        self, client_img: Image.Image, t_cfg: Dict, thresh: float, ok_recently_clicked: bool = False
+    ) -> Optional[Tuple[int, int]]:
+        """Locates TRADE button in open Trade window via template match or calibrated fallback coords."""
+        if client_img is None:
+            return None
+        hit = self.matcher.detect_trade_button(client_img, threshold=thresh)
+        if hit is not None:
+            return int(hit[0]), int(hit[1])
+
+        tx = int(t_cfg.get("trade_btn_x", 0) or 0)
+        ty = int(t_cfg.get("trade_btn_y", 0) or 0)
+        if tx > 0 and ty > 0:
+            title_tpl = self.matcher.templates_dir / "trade_window_title.png"
+            title_open = title_tpl.exists() and self.matcher._detect_tab_title_window(client_img, "trade_window_title.png", threshold=max(0.62, thresh - 0.05))
+            if title_open or ok_recently_clicked:
+                return tx, ty
+        return None
+
+    def run_auto_trade(self) -> int:
+        """
+        Issue #49: Standby for GM Trade event -> anti-sit periodic buff -> detect Trade message popup 'OK' ->
+        optionally pick exchange item(s) from Inventory -> click 'TRADE' -> wait completion.
+        """
+        t_cfg = self.config.get("auto_trade", {}) or {}
+        mode = str(t_cfg.get("mode", "receive_only") or "receive_only").lower()
+        anti_sit = bool(t_cfg.get("anti_sit_enabled", True))
+        buff_key = str(t_cfg.get("buff_key", "1") or "").strip().lower()
+        buff_interval = max(3.0, float(t_cfg.get("buff_interval_sec", 20.0) or 20.0))
+        continuous = bool(t_cfg.get("continuous_loop", True))
+        thresh = float(t_cfg.get("match_threshold", 0.70) or 0.70)
+
+        all_icons, active_by_stem, excluded_names = self._get_active_trade_items(t_cfg)
+        if mode == "exchange_item" and not active_by_stem:
+            self.log("⚠️ [Auto Trade] Mode 'Tukar Item Event' aktif tetapi belum ada item aktif di daftar Trade. Tambahkan item dulu!")
+            return 0
+
+        self.is_running = True
+        self.input.reset_abort()
+        self.reset_exp_guard()
+        mode_lbl = "Tukar Item Event" if mode == "exchange_item" else "Terima Item Saja"
+        self.log(
+            f"🤝 Memulai AUTO RECEIVE TRADE (Mode: {mode_lbl} | Anti-Duduk: "
+            f"{f'ON ({buff_key.upper()} tiap {buff_interval:.0f}s)' if (anti_sit and buff_key) else 'OFF'} | "
+            f"{'Berkelanjutan' if continuous else '1x Saja'})."
+        )
+
+        self.wm.activate_window()
+        time.sleep(0.2)
+
+        trades_done = 0
+        trade_handled = False
+        ok_clicked_at = 0.0
+        confirm_clicked_at = 0.0
+        last_buff_time = time.time() if (anti_sit and buff_key) else 0.0
+        trade_tpl_exists = (
+            (self.matcher.templates_dir / "btn_trade.png").exists()
+            or (self.matcher.templates_dir / "trade_window_title.png").exists()
+        )
+
+        try:
+            while self.is_running:
+                if not self._wait_if_paused():
+                    break
+
+                client_img = self.screen.capture_client(force_refresh=True)
+                if client_img is None:
+                    time.sleep(0.25)
+                    continue
+
+                if self.matcher.detect_death_popup(client_img):
+                    self.log("🛑 [Auto Trade] Popup mati terdeteksi! Menghentikan makro demi keamanan.")
+                    self.is_running = False
+                    if self.on_death_callback:
+                        self.on_death_callback()
+                    break
+
+                if self.check_exp_guard(client_img=client_img):
+                    break
+
+                now = time.time()
+                ok_recent = (ok_clicked_at > 0.0) and ((now - ok_clicked_at) <= 6.0)
+                trade_open = self.matcher.detect_trade_window_open(client_img, threshold=max(0.60, thresh - 0.04))
+                if not trade_open and ok_recent and not trade_tpl_exists and int(t_cfg.get("trade_btn_x", 0) or 0) > 0:
+                    trade_open = True
+
+                # Step 4 (#49): Wait & accept final 'Confirm the trade?' -> OK once Trade was clicked
+                if trade_handled:
+                    confirm_coords = self._resolve_trade_ok_coords(client_img, t_cfg, thresh, msg_kind="confirm")
+                    if confirm_coords is not None:
+                        if (now - confirm_clicked_at) >= 1.5:
+                            cx, cy = confirm_coords
+                            self.input.click(cx, cy, fast=True)
+                            confirm_clicked_at = time.time()
+                            self.log(f"✅ [Auto Trade] Popup 'Confirm the trade?' terdeteksi -> Klik OK di ({cx}, {cy})!")
+                            time.sleep(0.35)
+                        else:
+                            time.sleep(0.2)
+                        continue
+
+                    if not trade_open:
+                        trades_done += 1
+                        trade_handled = False
+                        confirm_clicked_at = 0.0
+                        self.log(f"🎉 [Auto Trade] Trade #{trades_done} selesai!")
+                        if not continuous:
+                            return trades_done
+                        continue
+
+                    time.sleep(0.25)
+                    continue
+
+                if trade_open:
+                    if mode == "exchange_item":
+                        time.sleep(0.2)
+                        fresh_img = self.screen.capture_client(force_refresh=True) or client_img
+                        placed = self._place_trade_exchange_items(fresh_img, t_cfg, active_by_stem, excluded_names)
+                        if placed <= 0:
+                            self.log("⚠️ [Auto Trade] Item pertukaran tidak ditemukan di Inventory! Menghentikan untuk mencegah trade kosong.")
+                            break
+                        time.sleep(0.25)
+
+                    t_btn = self._resolve_trade_button_coords(client_img, t_cfg, thresh, ok_recently_clicked=ok_recent)
+                    if t_btn is not None:
+                        tx, ty = t_btn
+                        self.input.click(tx, ty, fast=True)
+                        self.log(f"✅ [Auto Trade] Jendela Trade terbuka -> Klik TRADE di ({tx}, {ty}). Menunggu 'Confirm the trade?'...")
+                        trade_handled = True
+                        ok_clicked_at = 0.0
+                        confirm_clicked_at = 0.0
+                    else:
+                        self.log("⚠️ [Auto Trade] Jendela Trade terbuka, tetapi tombol TRADE belum terdeteksi/terkalibrasi.")
+                        time.sleep(0.5)
+                    time.sleep(0.3)
+                    continue
+
+                # Step 2 (#49): Cek popup permintaan trade ('<Nama> requested a trade' -> 'OK')
+                ok_coords = self._resolve_trade_ok_coords(client_img, t_cfg, thresh, msg_kind="request")
+                if ok_coords is not None and (now - ok_clicked_at) >= 2.0:
+                    ox, oy = ok_coords
+                    self.input.click(ox, oy, fast=True)
+                    ok_clicked_at = time.time()
+                    self.log(f"🤝 [Auto Trade] Permintaan Trade terdeteksi -> Klik OK di ({ox}, {oy}).")
+                    time.sleep(0.45)
+                    continue
+
+                # Step 1 (#49): Anti-duduk periodic buff skill while standby waiting for GM turn
+                if anti_sit and buff_key and (now - last_buff_time) >= buff_interval:
+                    self.input.press_key(buff_key)
+                    last_buff_time = now
+                    self.log(f"🛡️ [Auto Trade] Menekan buff '{buff_key.upper()}' (anti-duduk tiap {buff_interval:.0f}s).")
+
+                time.sleep(0.25)
+
+            return trades_done
+        except InterruptedError:
+            self.log("Auto Receive Trade dihentikan oleh user.")
+            return trades_done
+        except Exception as e:
+            self.log(f"⚠️ Error pada Auto Receive Trade: {e}")
+            return trades_done
+        finally:
+            self.is_running = False

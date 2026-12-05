@@ -43,7 +43,7 @@ def build_blacklist_hub_tab(app):
     loop_hk = app.config.get("hotkeys", "auto_loop", "f7").upper()
 
     app.lbl_hub_i2s_hk = app._create_shortcut_card(
-        qa_row, 0, 0, "Tas ➔ Gudang", i2s_hk, "#F59E0B", "inv_to_storage",
+        qa_row, 0, 0, "Simpan Gudang", i2s_hk, "#F59E0B", "inv_to_storage",
         font_size=10, grid_padx=(0, 6), grid_pady=(0, 5)
     )
     app.lbl_hub_s2i_hk = app._create_shortcut_card(
@@ -87,14 +87,14 @@ def build_blacklist_hub_tab(app):
     # SUB-TAB 1: Blacklist Simpan Gudang (NO Filter Popup mixed in — #44)
     # ------------------------------------------------------------------
     desc_s_c = (
-        "Aturan Tas ➔ Gudang:\n"
+        "Aturan Simpan Gudang:\n"
         "• 🚫 Blacklist: Item di daftar TIDAK dipindahkan (aman di tas).\n"
         "• ⚡ Item Lain: Dipindahkan otomatis ke slot kosong gudang."
     )
     desc_s_n = (
-        "Aturan Pemindahan Tas (Inventory) ke Gudang (Storage):\n"
-        "• 🚫 BLACKLIST GUDANG: Item di daftar ini TIDAK AKAN dipindahkan ke gudang (tetap di tas, misal: Potion, Gear utama).\n"
-        "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan langsung dipindahkan ke slot kosong di gudang."
+        "Aturan Simpan Gudang (Pindahkan isi Tas ke Gudang):\n"
+        "• 🚫 BLACKLIST SIMPAN GUDANG: Item di daftar ini TIDAK AKAN disimpan ke gudang (tetap di tas, misal: Potion, Gear utama).\n"
+        "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan langsung disimpan ke slot kosong di gudang."
     )
     _, rule_s_inner, _ = app._make_obsidian_card(simpan_container, bottom_pad=8)
     lbl_desc_s = ctk.CTkLabel(
@@ -107,8 +107,8 @@ def build_blacklist_hub_tab(app):
     app.var_storage_blacklist_enabled = tk.BooleanVar(
         value=app.config.get("storage_deposit", "blacklist_enabled", True)
     )
-    cb1_c = "Aktifkan Blacklist Gudang (Jangan simpan item blacklist)"
-    cb1_n = "Aktifkan Blacklist Gudang (Jangan pindahkan item yang cocok dengan Ikon Blacklist)"
+    cb1_c = "Aktifkan Blacklist Simpan Gudang (Jangan simpan item blacklist)"
+    cb1_n = "Aktifkan Blacklist Simpan Gudang (Jangan pindahkan item yang cocok dengan Ikon Blacklist)"
     sw_row1 = ctk.CTkFrame(rule_s_inner, fg_color="transparent")
     sw_row1.pack(fill=tk.X, pady=(2, 0))
     app.sw_storage_bl = app._make_obsidian_switch(
@@ -146,12 +146,12 @@ def build_blacklist_hub_tab(app):
     # SUB-TAB 2: Blacklist Tarik Gudang
     # ------------------------------------------------------------------
     desc_w_c = (
-        "Aturan Gudang ➔ Tas:\n"
+        "Aturan Tarik Gudang:\n"
         "• 🚫 Blacklist: Item di daftar TIDAK ditarik (tetap di gudang).\n"
         "• ⚡ Item Lain: Ditarik ke tas sampai penuh untuk dijual ke NPC."
     )
     desc_w_n = (
-        "Aturan Penarikan Gudang (Storage) ke Tas (Inventory):\n"
+        "Aturan Tarik Gudang (Ambil isi Gudang ke Tas):\n"
         "• 🚫 BLACKLIST TARIK GUDANG: Item di daftar ini TIDAK AKAN ditarik ke tas (tetap aman di gudang, misal: Ore, Potion cadangan, Equip simpanan).\n"
         "• ⚡ SEMUA ITEM LAIN: Seluruh item selain Blacklist akan ditarik ke slot tas kosong sampai tas penuh untuk dijual ke pedagang."
     )

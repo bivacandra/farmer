@@ -5,6 +5,30 @@ Format ini mengacu pada prinsip [Keep a Changelog](https://keepachangelog.com/id
 
 ---
 
+## [v1.9.0] - 2026-12-05
+
+### 🟢 Added
+- **Auto Receive Trade Event GM (Resolve #49)**:
+  - Menambahkan tab baru **`🤝 Auto Trade`** (lazy-loaded di [`ui_tabs/trade_tab.py`](ui_tabs/trade_tab.py), dibundling di [`tantra_farmer.spec`](tantra_farmer.spec)) serta Mode Operasi **`Auto Trade (Event GM)`** di Dashboard.
+  - **Standby + Buff Anti-Duduk**: menekan skill buff berkala sesuai interval kustom (default `20s`) saat menunggu giliran trade dari GM.
+  - **Alur 4 Tahap Akurat + 6 Template Bawaan**: otomatis mengenali popup **`requested a trade`** (`trade_request_msg.png` + `trade_popup_ok.png`), mendeteksi jendela **`Trade`** (`trade_window_title.png`) dan mengklik tombol **`TRADE` sisi kanan kita** terjangkar di kiri `Cancel` (`btn_trade.png` & `btn_trade_cancel.png` — anti-salah klik tombol lawan/Inventory), lalu menunggu dan menyetujui popup akhir **`Confirm the trade?`** (`trade_confirm_msg.png` -> `OK`), sambil tetap mengecualikan popup respawn mati.
+  - Mendukung 2 mode: **`Terima Item Saja`** dan **`Tukar Item Event`** (memilih item terdaftar yang aktif dari Inventory dengan **klik kiri** sebelum menekan `TRADE`), opsi `Standby Berkelanjutan`, serta kalibrasi ulang template/koordinat.
+
+### 🛡️ Safety & ✨ Improved
+- **Emergency Stop via 2x Trigger & Guard NPC (Resolve #48)**:
+  - Memicu ulang aksi/hotkey yang sedang aktif di `run_specific_task()` kini langsung menghentikan makro (`🛑 Emergency Stop`), termasuk saat jeda persiapan `0.3s`.
+  - Menambahkan pengecekan abort pada `run_inventory_to_npc()` setelah `drag_and_drop` sehingga tidak menekan `Enter` konfirmasi buang/jual ketika dihentikan mendadak.
+- **Penyeragaman Istilah `Simpan Gudang` (Resolve #47)**:
+  - Mengganti wording yang membingungkan (`Tas ➔ Gudang`, `Tarik Storage`, `Inventory ke Storage`, `Storage ke Inventory`) di UI kartu aksi, dialog `Atur Key`, pengaturan, panduan, dan log menjadi istilah konsisten: **`Simpan Gudang`**, **`Tarik Gudang`**, **`Jual ke NPC`**, dan **`Full Auto Loop`**.
+
+### 🐛 Fixed
+- **Fix OCR Durability Tooltip Warna Perak / Area Besar (Resolve #51)**:
+  - Menambahkan mask netral perak/putih (`min_lo=82, max_chroma=48`), kurva stretch kontras `_preprocess_smooth_white` lebih tajam (`/ 90.0`), pita tengah otomatis saat user mengkalibrasi area sebesar seluruh Inventory (`height > 260`), skala adaptif (`_adaptive_scale`), dan batch eksekusi Windows WinRT OCR dalam 1 proses (`_read_batch_with_windows_ocr`, timeout `15s`) tanpa menimpa pesan diagnosa engine (`WindowsOCR_NoLang`, `WindowsOCR_Timeout`, `WindowsOCR_Err`, `WindowsOCR_Empty`) menjadi `"None"`.
+- **Fix Auto Vending Jangan Tekan `i` (Resolve #50)**:
+  - Menghentikan penekanan hotkey `i` pada `run_auto_vending()` agar sepenuhnya mengikuti kondisi Inventory yang sudah dibuka user dan langsung mengeklik tombol `Vendor` (atau memberi log peringatan jelas bila Inventory/Vendor belum terlihat), serta mengubah default `auto_open_inventory` ke `False`.
+
+---
+
 ## [v1.8.0] - 2026-12-04
 
 ### 🟢 Added & ✨ Improved

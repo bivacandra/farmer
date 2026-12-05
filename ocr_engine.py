@@ -81,30 +81,43 @@ class OCREngine:
                     dpx[x, y] = 0
         return mask
 
-    def _preprocess_neutral_white(self, img: Image.Image, scale: int = 3, pad: int = 16) -> Image.Image:
-        """Isolates neutral crisp white text onto a padded solid white background for OCR."""
+    @staticmethod
+    def _adaptive_scale(w: int, h: int, target_scale: int, max_dim: int = 1150) -> int:
+        """Caps upscale factor on large user-calibrated crops so OCR stays fast."""
+        scale = max(1, int(target_scale))
+        longest = max(1, w, h)
+        while scale > 1 and (longest * scale) > max_dim:
+            scale -= 1
+        return scale
+
+    def _preprocess_neutral_white(
+        self, img: Image.Image, scale: int = 3, pad: int = 16, min_lo: int = 145, max_chroma: int = 80
+    ) -> Image.Image:
+        """Isolates neutral white/silver text onto a padded solid white background for OCR."""
         rgb = img.convert("RGB")
         w, h = rgb.size
-        mask = self._mask_neutral_white(rgb, min_lo=145, max_chroma=80)
-        up = mask.resize((max(1, w * scale), max(1, h * scale)), Image.Resampling.BICUBIC)
+        eff_scale = self._adaptive_scale(w, h, scale)
+        mask = self._mask_neutral_white(rgb, min_lo=min_lo, max_chroma=max_chroma)
+        up = mask.resize((max(1, w * eff_scale), max(1, h * eff_scale)), Image.Resampling.BICUBIC)
         if pad > 0:
             up = ImageOps.expand(up, border=pad, fill=255)
         return up
 
     def _preprocess_smooth_white(self, img: Image.Image, scale: int = 4, pad: int = 20) -> Image.Image:
         """
-        Smoothly stretches neutral white text brightness without hard binary chopping,
+        Smoothly stretches neutral white/silver text brightness without hard binary chopping,
         preserving thin antialiased strokes like '/', '0', and small bitmap letters before upscaling.
         """
         rgb = img.convert("RGB")
         w, h = rgb.size
+        eff_scale = self._adaptive_scale(w, h, scale)
         if HAS_NUMPY:
             arr = np.asarray(rgb, dtype=np.int16)
             lo = arr.min(axis=2)
             hi = arr.max(axis=2)
             chroma = hi - lo
             eff = lo - np.maximum(0, chroma - 35) * 2
-            norm = np.clip((eff - 45) / 130.0, 0.0, 1.0)
+            norm = np.clip((eff - 45) / 90.0, 0.0, 1.0)
             out = Image.fromarray(np.rint((1.0 - norm) * 255.0).astype(np.uint8), mode="L")
         else:
             out = Image.new("L", (w, h), 255)
@@ -117,25 +130,32 @@ class OCREngine:
                     eff = lo - max(0, chroma - 35) * 2
                     if eff <= 45:
                         dpx[x, y] = 255
-                    elif eff >= 175:
+                    elif eff >= 135:
                         dpx[x, y] = 0
                     else:
-                        norm = (eff - 45) / 130.0
+                        norm = (eff - 45) / 90.0
                         dpx[x, y] = int(round((1.0 - norm) * 255))
-        up = out.resize((max(1, w * scale), max(1, h * scale)), Image.Resampling.LANCZOS)
+        up = out.resize((max(1, w * eff_scale), max(1, h * eff_scale)), Image.Resampling.LANCZOS)
         if pad > 0:
             up = ImageOps.expand(up, border=pad, fill=255)
         return up
 
-    def _read_with_windows_ocr(self, img: Image.Image) -> str:
-        """Uses Windows 10/11 built-in WinRT Windows.Media.Ocr engine (zero external install)."""
-        if sys.platform != "win32" or img is None:
-            return ""
-        tmp_path = None
+    def _read_batch_with_windows_ocr(self, imgs: list) -> list:
+        """Runs Windows 10/11 built-in WinRT OCR over 1..N images in one PowerShell process."""
+        if sys.platform != "win32" or not imgs:
+            return []
+        tmp_paths = []
+        marker = "__TF_OCR_ITEM__"
         try:
-            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
-                tmp_path = tf.name
-            img.save(tmp_path)
+            for im in imgs:
+                if im is None:
+                    continue
+                with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                    p = tf.name
+                im.save(p)
+                tmp_paths.append(p)
+            if not tmp_paths:
+                return []
 
             ps_script = (
                 "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
@@ -154,21 +174,25 @@ class OCREngine:
                 "$asTask = $asTaskGeneric.MakeGenericMethod($ResultType); "
                 "$netTask = $asTask.Invoke($null, @($WinRtTask)); "
                 "$netTask.Wait(-1) | Out-Null; $netTask.Result }; "
-                "$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:OCR_IMG_PATH)) ([Windows.Storage.StorageFile]); "
-                "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
-                "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
-                "$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
                 "$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
                 "if ($null -eq $engine) { "
                 "$langs = [Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages; "
                 "if ($langs.Count -gt 0) { $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($langs[0]) } }; "
-                "if ($null -ne $engine) { "
+                "if ($null -eq $engine) { [Console]::Error.WriteLine('NO_OCR_LANG'); exit 2 }; "
+                "$paths = $env:OCR_IMG_PATHS -split '\\|'; "
+                "foreach ($p in $paths) { "
+                "if (-not $p) { continue }; "
+                "Write-Output '" + marker + "'; "
+                "$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($p)) ([Windows.Storage.StorageFile]); "
+                "$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
+                "$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
+                "$bitmap = Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
                 "$res = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult]); "
-                "$res.Lines | ForEach-Object { Write-Output $_.Text } }; "
-                "$stream.Dispose()"
+                "$res.Lines | ForEach-Object { Write-Output $_.Text }; "
+                "$stream.Dispose() }"
             )
             env = dict(os.environ)
-            env["OCR_IMG_PATH"] = tmp_path
+            env["OCR_IMG_PATHS"] = "|".join(tmp_paths)
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
             proc = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
@@ -177,24 +201,45 @@ class OCREngine:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=8.0,
+                timeout=15.0,
                 creationflags=flags
             )
-            if proc.returncode == 0 and proc.stdout.strip():
-                self.last_ocr_engine = "WindowsOCR"
-                return proc.stdout.strip()
-            if proc.stderr.strip():
+            if proc.returncode == 0 and marker in proc.stdout:
+                chunks = proc.stdout.split(marker)
+                results = [c.strip() for c in chunks[1:]]
+                non_empty = [c for c in results if c]
+                if non_empty:
+                    self.last_ocr_engine = "WindowsOCR"
+                elif self.last_ocr_engine == "None":
+                    self.last_ocr_engine = "WindowsOCR_Empty"
+                return results
+
+            err_txt = (proc.stderr or "").strip()
+            if "NO_OCR_LANG" in err_txt:
+                self.last_ocr_engine = "WindowsOCR_NoLang"
+                self.last_ocr_text = "Tidak ada Language Pack OCR Windows terpasang"
+            elif err_txt:
                 self.last_ocr_engine = "WindowsOCR_Err"
-                self.last_ocr_text = proc.stderr.strip()[:120]
-        except Exception:
-            pass
+                self.last_ocr_text = err_txt[:120]
+        except subprocess.TimeoutExpired:
+            self.last_ocr_engine = "WindowsOCR_Timeout"
+            self.last_ocr_text = "PowerShell WinRT OCR timeout (>15s)"
+        except Exception as e:
+            self.last_ocr_engine = "WindowsOCR_Err"
+            self.last_ocr_text = str(e)[:120]
         finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except Exception:
-                    pass
-        return ""
+            for p in tmp_paths:
+                if p and os.path.exists(p):
+                    try:
+                        os.unlink(p)
+                    except Exception:
+                        pass
+        return []
+
+    def _read_with_windows_ocr(self, img: Image.Image) -> str:
+        """Uses Windows 10/11 built-in WinRT Windows.Media.Ocr engine (zero external install)."""
+        res = self._read_batch_with_windows_ocr([img])
+        return res[0] if res else ""
 
     def _preprocess_tooltip(self, img: Image.Image) -> Image.Image:
         """
@@ -218,8 +263,12 @@ class OCREngine:
         inverted = ImageOps.invert(bw.convert("L"))
         return inverted
 
-    def read_tooltip_text(self, tooltip_img: Image.Image) -> str:
+    def read_tooltip_text(self, tooltip_img: Image.Image, _preserve_diag: bool = False) -> str:
         """Performs OCR on a tooltip crop via Tesseract, EasyOCR, or Windows built-in WinRT OCR."""
+        if not _preserve_diag:
+            self.last_ocr_engine = "None"
+            self.last_ocr_text = ""
+
         prep_img = self._preprocess_tooltip(tooltip_img)
 
         # 1. Try pytesseract with multi-PSM fallback (only if binary actually exists)
@@ -258,16 +307,13 @@ class OCREngine:
 
         # 3. Try built-in Windows 10/11 OCR (zero external setup required)
         if sys.platform == "win32":
-            neutral_up = self._preprocess_neutral_white(tooltip_img, scale=3)
-            win_txt = self._read_with_windows_ocr(neutral_up)
-            if not win_txt:
-                win_txt = self._read_with_windows_ocr(ImageOps.expand(prep_img, border=16, fill=255))
-            if win_txt:
-                self.last_ocr_text = win_txt
-                return win_txt
+            silver_up = self._preprocess_neutral_white(tooltip_img, scale=3, min_lo=82, max_chroma=48)
+            white_up = self._preprocess_neutral_white(tooltip_img, scale=3)
+            for win_txt in self._read_batch_with_windows_ocr([silver_up, white_up, ImageOps.expand(prep_img, border=16, fill=255)]):
+                if win_txt:
+                    self.last_ocr_text = win_txt
+                    return win_txt
 
-        self.last_ocr_engine = "None"
-        self.last_ocr_text = ""
         return ""
 
     def parse_quantity(self, text: str) -> Optional[int]:
@@ -407,12 +453,23 @@ class OCREngine:
         if tooltip_img is None:
             return None
 
-        # 1. Smooth antialiased 4x neutral-white image preserves '/', '0', and thin glyphs cleanly
-        smooth_up = self._preprocess_smooth_white(tooltip_img, scale=4)
-        neutral_up = self._preprocess_neutral_white(tooltip_img, scale=3)
+        self.last_ocr_engine = "None"
+        self.last_ocr_text = ""
+
+        # If user selected the whole inventory box (#51), also prepare a middle band free of top gear & bottom grid noise
+        candidates = [
+            self._preprocess_neutral_white(tooltip_img, scale=3, min_lo=82, max_chroma=48),
+            self._preprocess_smooth_white(tooltip_img, scale=4),
+        ]
+        if tooltip_img.height > 260:
+            y_top = int(tooltip_img.height * 0.18)
+            y_bot = int(tooltip_img.height * 0.78)
+            if y_bot > y_top + 40:
+                mid_band = tooltip_img.crop((0, y_top, tooltip_img.width, y_bot))
+                candidates.insert(0, self._preprocess_neutral_white(mid_band, scale=3, min_lo=82, max_chroma=48))
 
         if self.has_tesseract_bin and HAS_PYTESSERACT:
-            for cand_img in (smooth_up, neutral_up):
+            for cand_img in candidates:
                 for psm in (6, 11):
                     try:
                         txt = pytesseract.image_to_string(cand_img, config=f"--psm {psm}")
@@ -426,16 +483,15 @@ class OCREngine:
                         pass
 
         if sys.platform == "win32":
-            for cand_img in (smooth_up, neutral_up):
-                win_txt = self._read_with_windows_ocr(cand_img)
+            for win_txt in self._read_batch_with_windows_ocr(candidates):
                 if win_txt:
                     self.last_ocr_text = win_txt
                     parsed = self.parse_durability(win_txt)
                     if parsed is not None:
                         return parsed
 
-        # General tooltip fallback (handles yellow/colored text or non-Windows EasyOCR)
-        raw_text = self.read_tooltip_text(tooltip_img)
+        # General tooltip fallback (preserves real engine/text diagnostics on failure)
+        raw_text = self.read_tooltip_text(tooltip_img, _preserve_diag=True)
         parsed = self.parse_durability(raw_text)
         if parsed is not None:
             return parsed
